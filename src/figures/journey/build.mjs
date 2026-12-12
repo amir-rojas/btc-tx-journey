@@ -1,7 +1,8 @@
 // Build for the transaction-journey diorama: one long workbench with six stations that a
 // bitcoin transaction (the orange token) travels through while the page scrolls.
 //
-//   01 FIRMA           a seal press stamps the payment slip, the slip is loaded into the token
+//   01 FIRMA           the private key turns in the wallet, a pen signs the payment slip, the wallet checks
+//                      the signature and the packer turns the signed slip into the token
 //   02 MEMPOOL         a glass-fronted pool: ours rides a lift to the springboard, dives in and
 //                      comes back up to the depth its fee rate buys (higher sat/vB floats higher)
 //   03 SELECCIÓN       the miner's gantry crane lifts the nine highest fee rates out of the pool, dearest
@@ -57,18 +58,37 @@ const TILE = { w: 12, d: 10, h: 3.2 };
 const PITCH = 13;
 
 // 01 press
-const STAMP = [0, -9];
-const BED_TOP = 8.4;
-const SLIP = { x: -5.5, y: -21, w: 11, d: 24, r: 0.4 };
+const WALLET = { x: -52, y: -39, w: 104, d: 9, r: 2, top: 72 };
+const WALLET_FACE = WALLET.y + WALLET.d;
+const KEY_WIN = { x0: -47, x1: -2, z0: 36, z1: 61 };
+const SIG_WIN = { x0: 2, x1: 47, z0: 36, z1: 61 };
+const KEYHOLE = [38, WALLET_FACE, 26];
+const BED = { x: -50, y: -20, w: 78, d: 38, r: 1.5 };
+const BED_TOP = 6;
+const SLIP = { x: -49, y: -16, w: 52, d: 30, r: 0.6 };
 const SLIP_TOP = BED_TOP + 0.4;
-const SLIP_RUN = 25; // how far the slip slides forward into the token
-const PRESS_TILE = [0, 9, BED_TOP];
-const HEAD_BOTTOM = 52;
-const COLLAR_BOTTOM = 49;
-const STAMP_REST = 25; // stamp face height at rest
-const STAMP_STROKE = STAMP_REST - SLIP_TOP;
+const PACKER = { x: 28, y: -20, w: 34, d: 38, r: 2, h: 16 };
+const OUTLET = { x0: 37.5, x1: 54.5, z0: 0.4, z1: 6 };
+const OUT_X = 46;
+const SLIP_RUN = PACKER.x - SLIP.x + 2; // until the whole slip is inside
+const PEN_HOME = [20, 0]; // where the pen is drawn and parked
+const PEN_LIFT = 4;
+const OUT_TILE = [OUT_X, 1, 1.2]; // the token, still inside the packer
+// the pen's route: a looping scrawl along the signature line, as [x, y] on the slip
+const SCRAWL = (() => {
+  const knots = [[30, 24.6], [32, 19.6], [33.4, 18.4], [33.6, 21], [32, 25], [31.2, 23.4], [34, 21.6], [35.6, 22], [34.8, 24.4], [36.4, 24], [37.6, 21.8], [37.4, 24.2], [39, 22], [39.8, 24.2], [41, 21.4], [42, 18.8], [41.6, 23.6], [43, 24.2], [44.2, 22], [43.6, 24.2], [45.2, 23.8], [47.6, 21.4], [48.4, 22.4], [44, 25.6], [36, 26.2], [33, 25.6]];
+  const out = [];
+  for (let i = 0; i < knots.length - 1; i++) {
+    const [a, b, c, d] = [knots[Math.max(0, i - 1)], knots[i], knots[i + 1], knots[Math.min(knots.length - 1, i + 2)]];
+    for (let j = 0; j < 7; j++) {
+      const u = j / 7;
+      out.push([0, 1].map((n) => 0.5 * (2 * b[n] + (c[n] - a[n]) * u + (2 * a[n] - 5 * b[n] + 4 * c[n] - d[n]) * u * u + (3 * b[n] - a[n] - 3 * c[n] + d[n]) * u ** 3)));
+    }
+  }
+  return [...out, knots[knots.length - 1]].map(([u, v]) => [r1(SLIP.x + u), r1(SLIP.y + v)]);
+})();
 
-// track from the press to the pool lift
+// track from the packer to the pool lift
 const TRACK = { x: -36, y: 24, w: 133, d: 16, r: 2 };
 const TRACK_Z = 1.2;
 const TRACK_Y = 32;
@@ -159,8 +179,8 @@ function tileSvg(x, y, z, { mine = false, simple = false, quiet = false, wet = f
   if (mine) {
     out.push(S(k.slabOf(plan, z, TILE.h, P, 2, 0.4), { tone: "hi", lit: true, crease: "lo" }));
     out.push(L(k.planOutline(k.insetPlan(plan, 1), top, P, 2), { tone: "lo" }));
-    // the seal left by the press, and the amount the slip carried
-    out.push(`<g data-seal>${L(k.ring(x - 2.6, y - 2, 1.5, top, P, 20), { tone: "lo" })}${D([at([x - 2.6, y - 2, top])], { size: 0.45, tone: "hi" })}</g>`);
+    // a round mark, and the amount the slip carried
+    out.push(`<g>${L(k.ring(x - 2.6, y - 2, 1.5, top, P, 20), { tone: "lo" })}${D([at([x - 2.6, y - 2, top])], { size: 0.45, tone: "hi" })}</g>`);
     out.push(`<text class="jny-amount" data-amount transform="${k.topMatrix([x, y], top, P, "x")}" x="0.6" y="3.4" font-size="3.1" text-anchor="middle">0.005</text>`);
   } else {
     out.push(S(k.slabOf(plan, z, TILE.h, P, 2, simple ? 0 : 0.4), { tone: simple || quiet ? "mid" : "hi", crease: "lo", className: wet ? "jny-wet" : undefined }));
@@ -226,69 +246,92 @@ function bench() {
   return out.join("");
 }
 
-// ---------------------------------------------------------------- 01 press
-function slipClip() {
-  // keep only what lies behind the token's back face (y < 4) on the bed plane
-  const yb = PRESS_TILE[1] - TILE.d / 2;
-  const a = at([-60, yb, SLIP_TOP]);
-  const b = at([60, yb, SLIP_TOP]);
-  const c = at([60, yb - 300, SLIP_TOP]);
-  const d = at([-60, yb - 300, SLIP_TOP]);
-  return `<clipPath id="jny-slip-clip"><path d="${k.pathOf([a, b, c, d], true)}"/></clipPath>`;
+// ---------------------------------------------------------------- 01 wallet, pen and packer
+function signClips() {
+  // the slip disappears where it enters the packer; the token shows through the outlet
+  const slip = [[-90, -60], [PACKER.x, -60], [PACKER.x, 60], [-90, 60]].map(([x, y]) => at([x, y, SLIP_TOP]));
+  const fy = PACKER.y + PACKER.d;
+  const outlet = [[OUTLET.x0, -1], [OUTLET.x1, -1], [OUTLET.x1, OUTLET.z1], [OUTLET.x0, OUTLET.z1], [OUTLET.x0, 3.4], [OUTLET.x0 - 4, -1]]; // the last corner: the token's side once it is past the face
+  const floor = [[-40, fy], [130, fy], [130, 90], [-40, 90]].map(([x, y]) => at([x, y, 0]));
+  return `<clipPath id="jny-slip-clip"><path d="${k.pathOf(slip, true)}"/></clipPath><clipPath id="jny-outlet-clip"><path d="${onFaceY(fy, outlet, true)}"/><path d="${k.pathOf(floor, true)}"/></clipPath>`;
 }
-function press() {
-  const out = [];
-  const BASE = { x: -32, y: -38, w: 64, d: 56, r: 4 };
-  out.push(`<path class="iso-halo" d="${k.haloOf(BASE, 0, 7, P)}"/>`);
-  out.push(S(k.slabOf(BASE, 0, 7, P, 6, 0.8), { tone: "mid", inner: L(k.sideSeam(BASE, 2.4, P, 6), { tone: "faint" }) }));
-  out.push(insetGroove(BASE, 7, 3.4));
-  out.push(screws(k.corners(BASE, 4.6), 7, 0.5));
-  const BED = { x: -22, y: -24, w: 44, d: 40, r: 2 };
-  out.push(S(k.slabOf(BED, 7, BED_TOP - 7, P, 3, 0.4), { tone: "mid" }));
-  // T-slots in the bed, run edge to edge
-  out.push(L([-14, 14].map((x) => k.lineOnTop([x, BED.y], [x, BED.y + BED.d], BED_TOP, P)).join(""), { tone: "faint" }));
-  // column, back plate, head
-  const COL = { x: -9, y: -38, w: 18, d: 12, r: 2 };
-  out.push(S(k.slabOf(COL, 7, HEAD_BOTTOM - 7, P, 4, 0.6), { tone: "mid", inner: L([20, 34].map((z) => k.sideSeam(COL, z, P, 4)).join(""), { tone: "faint" }) }));
-  out.push(D([12, 26, 40].flatMap((z) => [at([-5.5, COL.y + COL.d, z]), at([5.5, COL.y + COL.d, z])]), { size: 0.42 }));
-  // slip (clipped where it slides into the token)
-  const slipBody = [
-    S(k.slabOf(SLIP, BED_TOP, SLIP_TOP - BED_TOP, P, 2), { tone: "hi", crease: "none", className: "jny-paper" }),
-    L(k.planOutline(k.insetPlan(SLIP, 0.9), SLIP_TOP, P, 2), { tone: "lo" }),
-    `<text class="jny-slip" transform="${k.topMatrix([SLIP.x + 3.2, SLIP.y + SLIP.d - 2], SLIP_TOP, P, "y")}" font-size="1.7">PAGO</text>`,
-    `<text class="jny-slip jny-slip-amt" data-amount-btc transform="${k.topMatrix([SLIP.x + 6, SLIP.y + SLIP.d - 2], SLIP_TOP, P, "y")}" font-size="2.6">0.005 BTC</text>`,
-    `<text class="jny-slip" transform="${k.topMatrix([SLIP.x + 8.6, SLIP.y + SLIP.d - 2], SLIP_TOP, P, "y")}" font-size="1.55">A ${M.TO_ADDR}</text>`,
-    // the seal ring the stamp leaves
-    `<g data-slip-seal class="jny-seal" style="opacity:0">${L(k.ring(STAMP[0], STAMP[1], 3.6, SLIP_TOP, P, 32), { tone: "lit" })}${L(k.ring(STAMP[0], STAMP[1], 2.2, SLIP_TOP, P, 24), { tone: "lit" })}${D([at([STAMP[0], STAMP[1], SLIP_TOP])], { size: 0.6, tone: "hi" })}</g>`,
-  ].join("");
-  out.push(`<g clip-path="url(#jny-slip-clip)"><g data-slip>${slipBody}</g></g>`);
-  // stamp on its ram
-  const F = G.frameOf([STAMP[0], STAMP[1], COLLAR_BOTTOM], [0, 0, -1], [1, 0, 0], [0, 1, 0]);
-  const rodTip = COLLAR_BOTTOM - (STAMP_REST + 9);
-  const ROD = G.rodOut(F, 0, rodTip, 1.8, P, { stroke: STAMP_STROKE });
-  out.push(`<clipPath id="jny-stamp-rod"><path d="${ROD.clip}"/></clipPath>`);
-  out.push(`<g clip-path="url(#jny-stamp-rod)"><g data-stamp>${S(ROD.paths, { tone: "mid", crease: "none" })}</g></g>`);
+function walletCabinet() {
+  const W = WALLET;
+  const out = [`<path class="iso-halo" d="${k.haloOf(W, 0, 7, P)}"/>`];
+  out.push(S(k.slabOf(W, 0, W.top, P, 4, 0.8), { tone: "mid", inner: L(k.sideSeam(W, 8, P, 4), { tone: "faint" }) }));
+  out.push(insetGroove(W, W.top, 2));
+  const l = KEY_WIN.x0 + 4;
+  const m = SIG_WIN.x0 + 4;
   out.push(
-    `<g data-stamp>${[
-      S(k.cylinder(STAMP[0], STAMP[1], 4.4, STAMP_REST, 1, P, 32), { tone: "lo" }),
-      S(k.cylinder(STAMP[0], STAMP[1], 5, STAMP_REST + 1, 8, P, 36, 0.5), { tone: "mid", inner: L(k.sideArc(STAMP[0], STAMP[1], 5, STAMP_REST + 3, P, 24), { tone: "faint" }) }),
-      L(k.knurl(STAMP[0], STAMP[1], 5, STAMP_REST + 4, STAMP_REST + 9, 30, P), { tone: "lo" }),
-      L(k.ring(STAMP[0], STAMP[1], 2.4, STAMP_REST + 9, P, 20), { tone: "lo" }),
-    ].join("")}</g>`,
+    `${faceY(WALLET_FACE)}<text class="jny-miner" x="${KEY_WIN.x0}" y="-64" font-size="6.4">WALLET</text>` +
+      `<path class="jny-void" d="${rectPath(KEY_WIN)}"/><text class="jny-board-note" x="${l}" y="-54.6" font-size="3.6">CLAVE PRIVADA</text><text class="jny-board" data-key-text x="${l}" y="-45.8" font-size="5.8">BLOQUEADA</text><text class="jny-board-note" x="${l}" y="-39" font-size="3.2">NUNCA SALE DE AQUÍ</text>` +
+      `<path class="jny-void" d="${rectPath(SIG_WIN)}"/><text class="jny-board-note" x="${m}" y="-54.6" font-size="3.6">FIRMA</text><text class="jny-board" data-sig-text x="${m}" y="-46.8" font-size="4.7">—</text><text class="jny-board-sub jny-redo" data-sig-state x="${m}" y="-39.2" font-size="4.2">SIN FIRMAR</text><g data-sig-check><path class="jny-check" d="M${m + 18} -41.2l1.8 2l3.4 -4.2"/></g>` +
+      `<path class="iso-line" data-tone="mid" d="${rectPath(KEY_WIN)}${rectPath(SIG_WIN)}"/></g>`,
   );
-  out.push(S(k.cylinder(STAMP[0], STAMP[1], 3.2, COLLAR_BOTTOM, HEAD_BOTTOM - COLLAR_BOTTOM, P, 24), { tone: "mid" }));
-  const HEAD = { x: -13, y: -38, w: 26, d: 34, r: 3 };
-  out.push(S(k.slabOf(HEAD, HEAD_BOTTOM, 12, P, 4, 0.8), { tone: "mid", inner: L(k.sideSeam(HEAD, HEAD_BOTTOM + 3, P, 4), { tone: "faint" }) }));
-  out.push(insetGroove(HEAD, 64, 2.6));
-  out.push(screws(k.corners(HEAD, 4), 64, 0.45));
-  // lever on the right face: hub, bar, ball
-  const hub = [13, -21, 58];
-  out.push(S(discAlong(hub, [1, 0, 0], 0, 2.4, 3.6), { tone: "mid" }));
-  out.push(L(G.circleOf(G.frameAlong(hub, [1, 0, 0]), 2.4, 1.6, P), { tone: "lo" }));
-  out.push(S(k.slabOf({ x: 15.4, y: -22.2, w: 24, d: 2.4, r: 1 }, 57, 2.4, P, 2, 0.3), { tone: "mid" }));
-  out.push(S(G.sphereOf([41.4, -21, 58.2], 2.8, P), { tone: "hi" }));
-  // the token waits on the bed in front of the slip, nearer than the stamp
-  out.push(`<!--tile:press-->`);
+  out.push(D([[W.x + 2, W.top - 2], [W.x + W.w - 2, W.top - 2], [W.x + 2, 11], [W.x + W.w - 2, 28]].map(([x, z]) => at([x, WALLET_FACE, z])), { size: 0.45 }));
+  // lock plate around the keyhole, and the bar the pen's arm runs along
+  const [kx, ky, kz] = KEYHOLE;
+  out.push(S(discAlong([kx, ky, kz], [0, 1, 0], 0, 1.2, 6.4), { tone: "mid" }));
+  out.push(S(discAlong([kx, ky + 1.2, kz], [0, 1, 0], 0, 1.4, 3.4), { tone: "hi" }));
+  const rail = { x: W.x + 2, y: WALLET_FACE, w: 78, d: 4, r: 0.6 };
+  out.push(S(k.slabOf(rail, 18, 5, P, 2, 0.4), { tone: "mid" }));
+  out.push(L(onFaceY(rail.y + rail.d, [[rail.x, 20.5], [rail.x + rail.w, 20.5]]), { tone: "faint" }));
+  return out.join("");
+}
+function signingBed() {
+  const out = [];
+  out.push(S(k.slabOf(BED, 0, BED_TOP, P, 4, 0.6), { tone: "mid", inner: L(k.sideSeam(BED, 2, P, 4), { tone: "faint" }) }));
+  for (const y of [BED.y + 1.2, BED.y + BED.d - 2.6]) out.push(S(k.slabOf({ x: BED.x + 1.4, y, w: BED.w - 1.4, d: 1.4, r: 0.4 }, BED_TOP, 1, P, 2), { tone: "lo", crease: "none" }));
+  // the slip: what is being signed
+  const put = (u, v, size, text, className = "", attr = "", anchor = "start") =>
+    `<text class="jny-slip ${className}"${attr} transform="${k.topMatrix([SLIP.x + u, SLIP.y + v], SLIP_TOP, P, "x")}" font-size="${size}" text-anchor="${anchor}">${text}</text>`;
+  const line = k.lineOnTop([SLIP.x + 29, SLIP.y + 26.8], [SLIP.x + 49, SLIP.y + 26.8], SLIP_TOP, P);
+  const slip = [
+    S(k.slabOf(SLIP, BED_TOP, SLIP_TOP - BED_TOP, P, 2), { tone: "hi", crease: "none", className: "jny-paper" }),
+    L(k.planOutline(k.insetPlan(SLIP, 1.1), SLIP_TOP, P, 2), { tone: "lo" }),
+    put(3.4, 5.4, 2.9, "PAGO"),
+    put(48.6, 5.4, 2.3, `TX ${M.TX_ID}`, "", "", "end"),
+    put(3.2, 13.4, 7, "0.005 BTC", "jny-slip-amt", " data-amount-btc"),
+    put(3.4, 19, 2.3, `PARA ${M.TO_ADDR}`),
+    put(3.4, 23.4, 2.3, "COMISIÓN 12 sat/vB", "", " data-slip-fee"),
+    `<path class="jny-sign-line" d="${line}"/>`,
+    put(3.4, 27.2, 2.3, "FIRMA DEL DUEÑO"),
+    `<path class="jny-ink" data-ink d=""/>`,
+  ].join("");
+  out.push(`<g clip-path="url(#jny-slip-clip)"><g data-slip>${slip}</g></g>`);
+  return out.join("");
+}
+// the pen's arm slides along the wallet's rail; the pen slides along the arm
+function penArm() {
+  const [px, py] = PEN_HOME;
+  const ax = px - 4;
+  const arm = [
+    S(k.slabOf({ x: ax - 4.5, y: WALLET_FACE + 4, w: 9, d: 4, r: 0.8 }, 16.5, 8, P, 3, 0.4), { tone: "mid" }),
+    S(k.slabOf({ x: ax - 1.6, y: WALLET_FACE + 8, w: 3.2, d: 38, r: 0.5 }, 18, 3, P, 2, 0.3), { tone: "mid" }),
+    D([at([ax - 3, WALLET_FACE + 8, 22.5]), at([ax + 3, WALLET_FACE + 8, 22.5])], { size: 0.4 }),
+  ];
+  const tip = at([px, py, SLIP_TOP]);
+  const shoulder = [at([px - 1.2, py, 11]), at([px + 1.2, py, 11])];
+  const block = { x: ax + 1.6, y: py - 3, w: 4.8, d: 6, r: 0.8 };
+  const pen = [
+    `<g data-pen-lift><path class="jny-nib" d="${k.pathOf([tip, ...shoulder], true)}"/>${S(k.cylinder(px, py, 1.5, 11, 6, P, 20), { tone: "hi" })}</g>`,
+    S(k.slabOf(block, 16, 7, P, 3, 0.4), { tone: "hi", crease: "lo" }),
+    // guide sleeve, seen while the pen is up
+    S(k.cylinder(px, py, 1.1, 23, PEN_LIFT + 0.5, P, 16), { tone: "mid" }),
+    `<g data-pen-lift>${S(k.cylinder(px, py, 1.5, 23, 9, P, 20), { tone: "hi", lit: true })}${S(k.cylinder(px, py, 1.1, 32, 1.4, P, 16), { tone: "mid" })}</g>`,
+  ];
+  return `<g data-pen-arm>${arm.join("")}</g><g data-pen>${pen.join("")}</g>`;
+}
+function packer() {
+  const B = PACKER;
+  const fy = B.y + B.d;
+  const out = [];
+  out.push(S(k.slabOf(B, 0, B.h, P, 4, 0.8), { tone: "mid", inner: L(k.sideSeam(B, B.h - 3, P, 4), { tone: "faint" }) }));
+  out.push(insetGroove(B, B.h, 2.4), screws(k.corners(B, 4.2), B.h, 0.45));
+  for (let i = 0; i < 4; i++) out.push(L(k.planOutline({ x: B.x + 9, y: B.y + 11 + i * 4.6, w: B.w - 18, d: 1.8, r: 0.9 }, B.h, P, 4), { tone: "lo" }));
+  out.push(`${faceY(fy)}<path class="jny-void" d="${rectPath(OUTLET)}"/><path class="iso-line" data-tone="mid" d="${rectPath(OUTLET)}"/><text class="jny-rig-label" x="${OUT_X}" y="-8.6" font-size="2.9" text-anchor="middle">TX FIRMADA</text><circle class="jny-led" data-packer-led cx="${B.x + 4}" cy="-9.6" r="1"/></g>`);
+  // chute from the outlet to the track
+  out.push(S(k.slabOf({ x: OUTLET.x0 - 0.5, y: fy, w: OUTLET.x1 - OUTLET.x0 + 1, d: TRACK.y - fy, r: 0.2 }, 0, TRACK_Z, P, 2), { tone: "lo" }));
   return out.join("");
 }
 
@@ -297,8 +340,10 @@ function track() {
   const out = [];
   out.push(S(k.slabOf(TRACK, 0, TRACK_Z, P, 3, 0.4), { tone: "lo" }));
   out.push(L(k.lineOnTop([TRACK.x, TRACK_Y], [TRACK.x + TRACK.w, TRACK_Y], TRACK_Z, P), { tone: "faint" }));
-  for (const y of [TRACK.y + 1, TRACK.y + TRACK.d - 2.6]) {
-    const g = { x: TRACK.x + 4, y, w: TRACK.w - 8, d: 1.6, r: 0.5 };
+  // the rear guide has a gap where the token comes in from the packer
+  const [g0, g1] = [TRACK.x + 4, TRACK.x + TRACK.w - 4];
+  for (const [x0, x1, y] of [[g0, OUTLET.x0 - 0.5, TRACK.y + 1], [OUTLET.x1 + 0.5, g1, TRACK.y + 1], [g0, g1, TRACK.y + TRACK.d - 2.6]]) {
+    const g = { x: x0, y, w: x1 - x0, d: 1.6, r: 0.5 };
     out.push(S(k.slabOf(g, TRACK_Z, 1.8, P, 2, 0.3), { tone: "mid" }));
   }
   for (const x of [TRACK.x]) {
@@ -854,7 +899,7 @@ function pathsFor(tile, rate) {
   const w = [];
   if (tile.mine) {
     // the platform and the plank carry it; its drop is one move so it enters the water at speed
-    w.push({ s: 0.8, p: [0, 20, BED_TOP + 1.5], c: "air" }, { s: 0.87, p: [0, TRACK_Y, TRACK_Z], c: "air" });
+    w.push({ s: 0.8, p: OUT_TILE, c: "press" }, { s: 0.91, p: [OUT_X, TRACK_Y, TRACK_Z], c: "press" });
     w.push({ s: DIVE.lift0, p: [LIFT_X, TRACK_Y, TRACK_Z], c: "air" }, { s: DIVE.lift1, p: [LIFT_X, TRACK_Y, BOARD_TOP], c: "air" });
     w.push({ s: DIVE.tip, p: [BOARD.x + BOARD.w - TILE.w / 2, TRACK_Y, BOARD_TOP], c: "air" });
     w.push({ s: DIVE.apex, p: [hop[0], hop[1], BOARD_TOP + 9], c: "air" });
@@ -899,8 +944,8 @@ function instance(tile, c, home, variant = "") {
   return `<g data-ti="${key}" style="display:none">${tileSvg(home[0], home[1], home[2], { mine: tile.mine, quiet: c === "hop" && tile.rate < 14, wet: true })}</g>`;
 }
 
-// press: the user's token on the bed
-const pressTile = instance(tiles[MINE], "press", PRESS_TILE);
+// press: the user's token on its way out of the packer
+const pressTile = instance(tiles[MINE], "press", OUT_TILE);
 // pool: every token at its spot and depth, plus the sunk ones that stay, sorted far to near
 const poolItems = [
   ...tiles.map((t) => {
@@ -942,10 +987,15 @@ const stack = M.NEXT.map((h, i) => {
 
 const body = [
   bench(),
-  press().replace("<!--tile:press-->", pressTile),
+  walletCabinet(),
+  signingBed(),
+  penArm(),
+  packer(),
+  `<g data-key></g>`,
   newsSvg(),
   craneFrame(),
   track(),
+  `<g clip-path="url(#jny-outlet-clip)">${pressTile}</g>`,
   lift(),
   poolBack(),
   poolItems.map((i) => i.svg).join(""),
@@ -981,7 +1031,7 @@ const boxOf = (points) => {
 };
 const cube = (x0, y0, z0, x1, y1, z1) => [[x0, y0, z0], [x1, y0, z0], [x0, y1, z0], [x1, y1, z0], [x0, y0, z1], [x1, y0, z1], [x0, y1, z1], [x1, y1, z1]];
 const STATIONS = [
-  { wide: cube(-40, -40, 0, 46, 52, 66), tall: cube(-30, -38, 0, 36, 50, 66) },
+  { wide: cube(-52, -38, 0, 62, 38, 72), tall: cube(-50, -36, 0, 54, 24, 72) },
   { wide: cube(92, -18, 0, 210, 48, 58), tall: cube(112, -18, 0, 208, 47, 54) },
   { wide: cube(122, -34, 0, 350, 46, 76), tall: cube(128, -30, 0, 338, 44, 74) },
   { wide: cube(378, -36, 0, 562, 10, 108), tall: cube(384, -36, 4, 556, 8, 106) },
@@ -989,7 +1039,7 @@ const STATIONS = [
   { wide: cube(572, -34, 0, 832, 46, CRATE_Z + 6 * STACK_PITCH + 6), tall: cube(590, -34, 0, 830, 30, CRATE_Z + 6 * STACK_PITCH + 6) },
 ].map((s) => ({ wide: boxOf(s.wide), tall: boxOf(s.tall) }));
 
-const all = boxOf([...k.boxCorners(BENCH, -BENCH_H - FOOT_H, 0), [DEST_X, 0, RULER_TOP + 10], [0, -38, 66]]);
+const all = boxOf([...k.boxCorners(BENCH, -BENCH_H - FOOT_H, 0), [DEST_X, 0, RULER_TOP + 10], [0, -38, WALLET.top]]);
 const pad = 40;
 const VIEW = [all[0] - pad, all[1] - pad, all[2] + 2 * pad, all[3] + 2 * pad].map(r1);
 
@@ -1014,8 +1064,16 @@ const scene = {
     surf: surfacing.map((t) => ({ id: t.id, top: r1(levelOf(t.rate) + TILE.h) })),
   },
   rates: M.RATES,
-  slipRun: SLIP_RUN,
-  stampStroke: r1(STAMP_STROKE),
+  sign: {
+    run: SLIP_RUN,
+    top: SLIP_TOP,
+    home: PEN_HOME,
+    lift: PEN_LIFT,
+    scrawl: SCRAWL,
+    keyhole: pt(at([KEYHOLE[0], KEYHOLE[1] + 2.6, KEYHOLE[2]])),
+    // what the wallet shows for each amount and fee: the ends of a real signature
+    signatures: Object.fromEntries(M.AMOUNTS.flatMap((a) => M.RATES.map((r) => [`${a}|${r}`, M.signatureOf(a, r).replace(/^(.{6}).*(.{6})$/, "$1…$2")]))),
+  },
   lidLift: LID_LIFT,
   crateRun: CRATE_RUN,
   crateHaul: RIG_X - LOAD_X,
@@ -1061,7 +1119,11 @@ const CSS = `
 .jny .jny-height{fill:var(--anatomy-hi);font-weight:500}
 .jny .jny-void{fill:#060709;stroke:none}
 .jny .jny-paper>.iso-top{fill:#d8d5cb}.jny .jny-paper>.iso-shade{fill:#9e9b92}
-.jny .jny-seal .iso-line{stroke:#d2700a;stroke-width:1.2px}
+.jny .jny-ink{fill:none;stroke:#d2600a;stroke-width:2.2px;stroke-linecap:round;stroke-linejoin:round}
+.jny .jny-sign-line{fill:none;stroke:#6d6b64;stroke-width:1px}
+.jny .jny-nib{fill:#c9ccd4;stroke:#0b0c0f;stroke-width:1px}
+.jny .jny-key{fill:#dcd9d0;fill-rule:evenodd;stroke:#0b0c0f;stroke-width:1px}.jny .jny-key-back{fill:#7d7a72}
+.jny .jny-key-shaft{fill:none;stroke:#b8b5ab;stroke-width:2;vector-effect:none;stroke-linecap:butt}
 .jny .jny-holes circle{fill:#050608;opacity:.9}
 .jny .jny-glass{fill:#fff;opacity:.04;stroke:none}
 .jny .jny-lining{fill:#101b33;stroke:none}.jny .jny-lining-floor{fill:#15264a}.jny .jny-lining-side{fill:#0d162b}
@@ -1124,8 +1186,8 @@ const markMine = (html) => html.replace(new RegExp(`data-(ti="${MINE}:|surf="${M
 const svg = k.figureSvg({
   width: VIEW[2],
   height: VIEW[3],
-  label: "Diorama isométrico: un banco de trabajo con seis estaciones por las que viaja tu transacción, la ficha naranja: prensa de firma, piscina del mempool donde cada ficha flota según su comisión, grúa del minero que saca primero las que más pagan y llena la caja del bloque, máquina tragamonedas de la prueba de trabajo, cadena de bloques rodeada de nodos que la verifican y pila de bloques encadenados con su contador de confirmaciones.",
-  body: `<defs>${slipClip()}</defs>${markMine(body.join(""))}`,
+  label: "Diorama isométrico: un banco de trabajo con seis estaciones por las que viaja tu transacción, la ficha naranja: wallet que firma el pago con una pluma, piscina del mempool donde cada ficha flota según su comisión, grúa del minero que saca primero las que más pagan y llena la caja del bloque, máquina tragamonedas de la prueba de trabajo, cadena de bloques rodeada de nodos que la verifican y pila de bloques encadenados con su contador de confirmaciones.",
+  body: `<defs>${signClips()}</defs>${markMine(body.join(""))}`,
   className: "jny-svg",
 }).replace(`viewBox="0 0 ${VIEW[2]} ${VIEW[3]}"`, `viewBox="${VIEW.join(" ")}" preserveAspectRatio="none"`);
 

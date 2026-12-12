@@ -41,7 +41,7 @@ const f2 = (v: number) => (Math.round(v * 100) / 100).toString();
  * proof of work because the first tries have to be readable;
  * the height of #tx-sim is set so the other stages keep their original pace.
  */
-const PACE = [1, 1, 1.9, 1.5, 1.3, 1.6];
+const PACE = [1.4, 1, 1.9, 1.5, 1.3, 1.6];
 const PACE_SUM = PACE.reduce((a, b) => a + b, 0);
 /** Scroll progress 0..1 -> stage value 0..6, and back. */
 const stageOf = (P: number) => {
@@ -109,10 +109,20 @@ export function init(): void {
 		instHome.set(inst.key, inst.home);
 	}
 	const shown = new Map<number, string>();
-	const stampEls = qa('[data-stamp]');
+	// 01 wallet and pen
+	const sign = scene.sign;
 	const slip = q('[data-slip]');
-	const slipSeal = q('[data-slip-seal]');
-	const pressSeal = q(`[data-ti$=":press"] [data-seal]`);
+	const slipFee = q<SVGTextElement>('[data-slip-fee]');
+	const inkEl = q('[data-ink]');
+	const penArmEl = q('[data-pen-arm]');
+	const penEl = q('[data-pen]');
+	const penLiftEls = qa('[data-pen-lift]');
+	const keyEl = q('[data-key]');
+	const keyText = q<SVGTextElement>('[data-key-text]');
+	const sigText = q<SVGTextElement>('[data-sig-text]');
+	const sigState = q<SVGTextElement>('[data-sig-state]');
+	const sigCheck = q('[data-sig-check]');
+	const packerLed = q('[data-packer-led]')?.parentElement;
 	const tagNew = q('[data-tag-new]');
 	const tagPrev = q('[data-tag-prev]');
 	const nodeEls = scene.news.nodes.map((_, i) => q(`[data-node="${i}"]`));
@@ -145,6 +155,8 @@ export function init(): void {
 	const amountEls = qa<SVGTextElement>('[data-amount]');
 	const amountBtcEls = qa<SVGTextElement>('[data-amount-btc]');
 
+	const NS = 'http://www.w3.org/2000/svg';
+
 	// 02 pool
 	const pool = scene.pool;
 	const surfEl = new Map(pool.surf.map((o) => [o.id, q(`[data-surf="${o.id}"]`)]));
@@ -155,7 +167,6 @@ export function init(): void {
 	const splashEl = q('[data-splash]');
 	const pointerEl = q('[data-depth-pointer]');
 	const depthEls = qa('[data-depth]');
-	const NS = 'http://www.w3.org/2000/svg';
 	const rippleEls = [0, 1, 2].map(() => document.createElementNS(NS, 'path'));
 	rippleEls.forEach((el) => el.setAttribute('class', 'jny-ripple'));
 	const dropEls = Array.from({ length: 10 }, () => document.createElementNS(NS, 'circle'));
@@ -182,6 +193,7 @@ export function init(): void {
 		const a = monto.toFixed(3);
 		amountEls.forEach((el) => (el.textContent = a));
 		amountBtcEls.forEach((el) => (el.textContent = `${a} BTC`));
+		if (slipFee) slipFee.textContent = `COMISIÓN ${fee} sat/vB`;
 		depthEls.forEach((el) => el.classList.toggle('on', Number((el as SVGElement).dataset.depth) === fee));
 		wake();
 	};
@@ -239,6 +251,82 @@ export function init(): void {
 	let bobTime = 0;
 	let mineZ = 0;
 	let wasUnder = false;
+	const keyShaft = document.createElementNS(NS, 'path');
+	const keyBack = document.createElementNS(NS, 'path');
+	const keyFront = document.createElementNS(NS, 'path');
+	keyShaft.setAttribute('class', 'jny-key-shaft');
+	keyBack.setAttribute('class', 'jny-key jny-key-back');
+	keyFront.setAttribute('class', 'jny-key');
+	keyEl?.append(keyShaft, keyBack, keyFront);
+	/** The key sticks out of the lock along +y; its flat bow turns with it. */
+	const drawKey = (turn: number) => {
+		const a = (1 - turn) * (Math.PI / 2);
+		const point = (out: number, across: number, thick: number) => {
+			const [x, y] = screenOf(across * Math.cos(a) - thick * Math.sin(a), out, across * Math.sin(a) + thick * Math.cos(a));
+			return `${f2(sign.keyhole[0] + x)} ${f2(sign.keyhole[1] + y)}`;
+		};
+		const circle = (r: number, thick: number) =>
+			Array.from({ length: 28 }, (_, i) => `${i ? 'L' : 'M'}${point(13 + r * Math.cos((i * Math.PI) / 14), r * Math.sin((i * Math.PI) / 14), thick)}`).join('') + 'Z';
+		set(keyShaft, 'd', `M${point(0, 0, 0)}L${point(8.6, 0, 0)}`);
+		set(keyBack, 'd', circle(5.4, -0.8) + circle(2.6, -0.8));
+		set(keyFront, 'd', circle(5.4, 0.4) + circle(2.6, 0.4));
+	};
+
+	// the pen moves at an even speed, so the route is measured by length
+	const scrawl = sign.scrawl as Vec[];
+	const along = scrawl.reduce<number[]>((sum, p, i) => [...sum, i ? sum[i - 1] + Math.hypot(p[0] - scrawl[i - 1][0], p[1] - scrawl[i - 1][1]) : 0], []);
+	const scrawlAt = (u: number): { p: Vec; i: number } => {
+		const want = clamp(u, 0, 1) * along[along.length - 1];
+		const i = Math.max(1, along.findIndex((v) => v >= want));
+		const t = (want - along[i - 1]) / (along[i] - along[i - 1] || 1);
+		return { p: [lerp(scrawl[i - 1][0], scrawl[i][0], t), lerp(scrawl[i - 1][1], scrawl[i][1], t)], i };
+	};
+	const VALID_AT = 0.66;
+	let wroteBefore = 0;
+	let validBefore = false;
+	/** 01: the key unlocks the wallet, the pen signs, the wallet checks it and the slip is packed. */
+	const drawSigning = (s: number) => {
+		const turn = sm(0.06, 0.16, s);
+		drawKey(turn);
+		const open = turn >= 1;
+		set(keyText, 'text', open ? '••••••••••' : 'BLOQUEADA');
+		keyText?.classList.toggle('mine', open);
+
+		const wrote = clamp((s - 0.24) / 0.34, 0, 1);
+		const { p, i } = scrawlAt(wrote);
+		const come = sm(0.15, 0.22, s);
+		const leave = sm(0.6, 0.67, s);
+		const there = come * (1 - leave);
+		const px = lerp(sign.home[0], p[0], there);
+		const py = lerp(sign.home[1], p[1], there);
+		const [ax, ay] = screenOf(px - sign.home[0], 0, 0);
+		set(penArmEl, 'transform', `translate(${f2(ax)} ${f2(ay)})`);
+		const [qx, qy] = screenOf(px - sign.home[0], py - sign.home[1], 0);
+		set(penEl, 'transform', `translate(${f2(qx)} ${f2(qy)})`);
+		const up = sign.lift * (1 - sm(0.21, 0.24, s) * (1 - sm(0.58, 0.6, s)));
+		penLiftEls.forEach((el) => translateZ(el, up));
+		const ink = wrote > 0 ? [...scrawl.slice(0, i), p] : [];
+		set(inkEl, 'd', ink.map(([x, y], j) => `${j ? 'L' : 'M'}${screenOf(x, y, sign.top).map(f2).join(' ')}`).join(''));
+		// scratch of the nib while it writes
+		const stroke = Math.floor(wrote * 9);
+		if (stroke > wroteBefore && s < 1) tick(1500 + (stroke % 3) * 160, 0.03, 0.01);
+		wroteBefore = stroke;
+
+		// the signature shows as it is written, and is checked once it is whole
+		const code = (sign.signatures as Record<string, string>)[`${monto}|${fee}`] ?? '';
+		const valid = s >= VALID_AT;
+		set(sigText, 'text', wrote > 0 ? code.slice(0, Math.max(1, Math.round(code.length * wrote))) : '—');
+		set(sigState, 'text', valid ? 'VÁLIDA' : wrote > 0 ? 'FIRMANDO…' : 'SIN FIRMAR');
+		for (const el of [sigText, sigState]) el?.classList.toggle('won', valid);
+		sigCheck?.classList.toggle('on', valid);
+		if (valid && !validBefore && s < 1) tick(990, 0.12, 0.04);
+		validBefore = valid;
+
+		const [sx, sy] = screenOf(sign.run * sm(0.7, 0.82, s), 0, 0);
+		set(slip, 'transform', `translate(${f2(sx)} ${f2(sy)})`);
+		packerLed?.classList.toggle('on', s >= 0.82);
+	};
+
 	const drawTokens = (s: number, calm: boolean) => {
 		const ri = rateIndex();
 		const gripAt = new Map(crane.shifts[ri].trips.map((trip) => [trip.id, trip.grip]));
@@ -533,6 +621,7 @@ export function init(): void {
 		// the token is only selected once the crane has hold of it
 		let st = STATUS[cur === 2 && s < mineGrip() ? 1 : cur];
 		const deep = confirmationsAt(s);
+		if (cur === 0 && s >= VALID_AT) st = ['FIRMADA', STATUS[0][1]];
 		if (cur === 5 && deep < 6) st = [`${deep} ${deep === 1 ? 'CONFIRMACIÓN' : 'CONFIRMACIONES'}`, STATUS[4][1]];
 		set(statusEl, 'text', st[0]);
 		set(statusEl, 'style.color', st[1]);
@@ -563,13 +652,7 @@ export function init(): void {
 		drawPool(s);
 		drawCrane(s);
 
-		// 01 press: the stamp comes down on the slip, the slip slides into the token
-		const press = sm(0.12, 0.3, s) - sm(0.38, 0.52, s);
-		stampEls.forEach((el) => translateZ(el, -scene.stampStroke * press));
-		set(slipSeal, 'style.opacity', sm(0.28, 0.31, s).toFixed(2));
-		const [sx, sy] = screenOf(0, scene.slipRun * sm(0.54, 0.7, s), 0);
-		set(slip, 'transform', `translate(${f2(sx)} ${f2(sy)})`);
-		set(pressSeal, 'style.opacity', sm(0.66, 0.72, s).toFixed(2));
+		drawSigning(s);
 
 		drawSlots(s);
 		// the ram lowers the lid when the winning hash shows, lets go and lifts again
@@ -645,7 +728,7 @@ export function init(): void {
 
 	const goStage = (i: number) => {
 		const range = sim.clientHeight - window.innerHeight;
-		window.scrollTo({ top: sim.offsetTop + progressOf(i + (i === 1 ? 0.7 : 0.45)) * range, behavior: reduced.matches ? 'auto' : 'smooth' });
+		window.scrollTo({ top: sim.offsetTop + progressOf(i + (i === 0 ? 0.68 : i === 1 ? 0.7 : 0.45)) * range, behavior: reduced.matches ? 'auto' : 'smooth' });
 	};
 	navBtns.forEach((b) => {
 		const i = Number(b.dataset.goto);
