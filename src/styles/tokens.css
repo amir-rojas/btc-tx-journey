@@ -1,0 +1,76 @@
+/*
+ * Design tokens: the only place where colours, type sizes and spacing are defined.
+ * The neutrals come from the journey diorama, so the page and the machine share one material.
+ */
+@layer tokens {
+	:root {
+		color-scheme: dark;
+
+		/* surfaces, from the far background to the nearest face */
+		--bench: #0b0c0f;
+		--plate: #15181e;
+			--plate-edge: #07080a;
+		--screen: #060709;
+
+		/* lines */
+		--line: #2c313a;
+		--line-strong: #6c707b;
+
+		/* text */
+		--ink: #f2f1ed;
+		--ink-soft: #b9bcc6;
+		--ink-quiet: #9296a3;
+
+		/* colours with a job */
+		--tx: #f7931a; /* the reader's transaction and the main action, nothing else */
+		--tx-light: #ffb85c;
+		--tx-edge: #8f4e08;
+		--on-tx: #14100a;
+		--valid: #3ddc84;
+		--info: #86a9ff;
+		--danger: #ff8080;
+
+		/* type: 13px is the floor, body text is 17px */
+		--text-sm: 0.8125rem;
+		--text-md: 0.9375rem;
+		--text-body: 1.0625rem;
+		--text-lead: clamp(1.125rem, 1.05rem + 0.35vw, 1.3125rem);
+		--title-sm: 1.25rem;
+		--title-md: clamp(1.625rem, 1.4rem + 1vw, 2.125rem);
+		--title-lg: clamp(2.25rem, 1.65rem + 2.2vw, 3.5rem);
+		--measure: 62ch;
+
+		/* spacing, on a 4px grid */
+		--space-1: 0.25rem;
+		--space-2: 0.5rem;
+		--space-3: 0.75rem;
+		--space-4: 1rem;
+		--space-5: 1.5rem;
+		--space-6: 2rem;
+		--space-7: 3rem;
+		--space-8: clamp(4rem, 3rem + 4vw, 6.5rem);
+
+		--radius-sm: 5px;
+		--radius: 9px;
+		--touch: 3rem;
+		--topbar: 4rem;
+		--tabbar: 0px; /* the phone's bottom bar; see below */
+
+		--press: 90ms cubic-bezier(0.3, 0, 0.6, 1);
+		--ease: 220ms cubic-bezier(0.22, 1, 0.36, 1);
+	}
+
+	@media (max-width: 48rem) {
+		:root {
+			--topbar: 3.5rem;
+			--tabbar: 3.75rem;
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		:root {
+			--press: 0ms;
+			--ease: 0ms;
+		}
+	}
+}

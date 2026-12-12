@@ -1,0 +1,50 @@
+---
+/** A faceplate. `screws` is for the one panel of a view that is an instrument, not for every card. */
+interface Props {
+	as?: 'div' | 'section' | 'article' | 'li';
+	title?: string;
+	screws?: boolean;
+	class?: string;
+}
+const { as: Tag = 'div', title, screws = false, class: className } = Astro.props;
+---
+
+<Tag class:list={['panel', { screws }, className]}>
+	{title && <h3>{title}</h3>}
+	<slot />
+</Tag>
+
+<style>
+	@layer components {
+		.panel {
+			display: flex;
+			flex-direction: column;
+			gap: var(--space-3);
+			padding: var(--space-5);
+			border: 1px solid var(--line);
+			border-radius: var(--radius);
+			background: var(--plate);
+			box-shadow: inset 0 1px 0 #262b34;
+		}
+		.screws {
+			--screw: radial-gradient(circle, #a9adb8 0 1.4px, #07080a 1.9px 3px, transparent 3.4px);
+			padding: var(--space-6);
+			border-color: #3b414d;
+			background:
+				var(--screw) 6px 6px / 12px 12px no-repeat,
+				var(--screw) calc(100% - 6px) 6px / 12px 12px no-repeat,
+				var(--screw) 6px calc(100% - 6px) / 12px 12px no-repeat,
+				var(--screw) calc(100% - 6px) calc(100% - 6px) / 12px 12px no-repeat,
+				var(--plate);
+			box-shadow:
+				inset 0 1px 0 #2b303a,
+				0 5px 0 var(--plate-edge),
+				0 24px 48px rgb(0 0 0 / 0.4);
+		}
+		@media (max-width: 30rem) {
+			.screws {
+				padding: var(--space-5);
+			}
+		}
+	}
+</style>

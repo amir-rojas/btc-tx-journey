@@ -1,0 +1,72 @@
+---
+/** The end of the journey: the payment chosen on the cover, now confirmed. */
+import Button from './ui/Button.astro';
+import Facts from './ui/Facts.astro';
+import Panel from './ui/Panel.astro';
+import Screen from './ui/Screen.astro';
+import Tag from './ui/Tag.astro';
+---
+
+<section>
+	<div class="words">
+		<h2>Ahora sabes qué pasa cuando presionas enviar</h2>
+		<p>Tu pago quedó firmado, entró en un bloque y suma seis confirmaciones. Todo empezó con una clave: lo siguiente es entender de dónde sale.</p>
+		<div class="actions">
+			<Button variant="primary" href="/fundamentos">Entender las claves</Button>
+			<Button href="#contenido">Repetir el viaje</Button>
+		</div>
+	</div>
+	<Panel title="Recibo de tu transacción" screws>
+		<Screen label="Monto"><span class="amount" data-fact="monto">0.005 BTC</span></Screen>
+		<Facts
+			items={[
+				{ name: 'TXID', value: '4b3f…a2d1' },
+				{ name: 'Para', value: 'bc1qxy…w0en3' },
+				{ name: 'Comisión', value: '2,676 sat', id: 'comision' },
+				{ name: 'Confirmaciones', value: '6' },
+			]}
+		/>
+		<Tag tone="valid">Confirmada</Tag>
+	</Panel>
+</section>
+
+<style>
+	@layer components {
+		section {
+			display: grid;
+			grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+			align-items: center;
+			gap: var(--space-7);
+			width: min(72rem, 100% - 2.5rem);
+			margin-inline: auto;
+			padding-block: var(--space-8);
+		}
+		.words {
+			display: grid;
+			gap: var(--space-5);
+		}
+		h2 {
+			max-width: 18ch;
+			font-size: clamp(2rem, 1.5rem + 1.9vw, 3rem);
+		}
+		p {
+			max-width: 46ch;
+			font-size: var(--text-lead);
+		}
+		.actions {
+			display: flex;
+			flex-wrap: wrap;
+			gap: var(--space-4);
+		}
+		.amount {
+			font-size: 2rem;
+			font-weight: 700;
+			line-height: 1.2;
+		}
+		@media (max-width: 52rem) {
+			section {
+				grid-template-columns: minmax(0, 1fr);
+			}
+		}
+	}
+</style>

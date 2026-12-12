@@ -1,0 +1,36 @@
+---
+/** Name and value pairs. `id` lets a script update the value through [data-fact="id"]. */
+interface Props {
+	items: { name: string; value: string; id?: string }[];
+}
+const { items } = Astro.props;
+---
+
+<dl>
+	{
+		items.map((f) => (
+			<div>
+				<dt>{f.name}</dt>
+				<dd data-fact={f.id}>{f.value}</dd>
+			</div>
+		))
+	}
+</dl>
+
+<style>
+	@layer components {
+		div {
+			display: flex;
+			justify-content: space-between;
+			gap: var(--space-4);
+			padding-block: var(--space-2);
+			border-bottom: 1px solid var(--line);
+		}
+		dd {
+			color: var(--ink);
+			font-family: var(--font-data);
+			font-size: var(--text-md);
+			text-align: right;
+		}
+	}
+</style>

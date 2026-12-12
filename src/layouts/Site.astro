@@ -1,0 +1,47 @@
+---
+/** Every public page: document head, menu and the main landmark. */
+import Base from './Base.astro';
+import Nav from '../components/Nav.astro';
+import type { NetworkId, SectionId } from '../data/site';
+
+interface Props {
+	title: string;
+	description: string;
+	section?: SectionId;
+	network?: NetworkId;
+	/** False keeps the page out of search engines. */
+	index?: boolean;
+}
+const { title, description, section, network = 'btc', index = true } = Astro.props;
+---
+
+<Base title={title} description={description} index={index}>
+	<a class="skip" href="#contenido">Saltar al contenido</a>
+	<Nav section={section} network={network} />
+	<main id="contenido" tabindex="-1"><slot /></main>
+</Base>
+
+<style>
+	@layer components {
+		main {
+			padding-bottom: calc(var(--tabbar) + env(safe-area-inset-bottom, 0px));
+		}
+		main:focus {
+			outline: none;
+		}
+		.skip {
+			position: fixed;
+			top: var(--space-2);
+			left: var(--space-2);
+			z-index: 60;
+			padding: var(--space-3) var(--space-4);
+			border-radius: var(--radius);
+			background: var(--ink);
+			color: var(--bench);
+			transform: translateY(-200%);
+		}
+		.skip:focus {
+			transform: none;
+		}
+	}
+</style>

@@ -1,0 +1,28 @@
+---
+import Site from '../layouts/Site.astro';
+import Button from '../components/ui/Button.astro';
+---
+
+<Site network="eth" index={false} title="Ethereum, próximamente · TX Terminal" description="El viaje de una transacción de Ethereum está en preparación.">
+	<section>
+		<h1>Ethereum está en preparación</h1>
+		<p>El viaje de una transacción y sus fundamentos llegarán a esta red. Mientras tanto, el recorrido de Bitcoin está completo.</p>
+		<Button href="/">Volver a Bitcoin</Button>
+	</section>
+</Site>
+
+<style>
+	section {
+		display: grid;
+		align-content: center;
+		justify-items: start;
+		gap: var(--space-5);
+		width: min(44rem, 100% - 2.5rem);
+		min-height: 100svh;
+		margin-inline: auto;
+		padding-block: calc(var(--topbar) + var(--space-5)) var(--space-7);
+	}
+	p {
+		font-size: var(--text-lead);
+	}
+</style>

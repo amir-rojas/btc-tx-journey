@@ -1,0 +1,33 @@
+---
+import Site from '../layouts/Site.astro';
+import Button from '../components/ui/Button.astro';
+---
+
+<Site title="Página no encontrada · TX Terminal" description="Esta dirección no existe en TX Terminal." index={false}>
+	<div class="page">
+		<h1>Esta página no existe</h1>
+		<p>Puede que el enlace esté mal escrito o que la página se haya retirado.</p>
+		<div class="actions">
+			<Button variant="primary" href="/">Ir al viaje</Button>
+			<Button href="/fundamentos">Ver fundamentos</Button>
+		</div>
+	</div>
+</Site>
+
+<style>
+	.page {
+		display: grid;
+		align-content: center;
+		justify-items: start;
+		gap: var(--space-5);
+		width: min(72rem, 100% - 2.5rem);
+		min-height: 100svh;
+		margin-inline: auto;
+		padding-block: calc(var(--topbar) + var(--space-5)) calc(var(--tabbar) + var(--space-5));
+	}
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-4);
+	}
+</style>

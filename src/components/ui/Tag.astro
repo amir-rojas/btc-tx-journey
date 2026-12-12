@@ -1,0 +1,46 @@
+---
+import type { HTMLAttributes } from 'astro/types';
+
+interface Props extends HTMLAttributes<'span'> {
+	tone?: 'neutral' | 'valid' | 'info' | 'danger' | 'tx';
+}
+const { tone = 'neutral', class: className, ...rest } = Astro.props;
+---
+
+<span class:list={['tag', tone, className]} {...rest}><slot /></span>
+
+<style>
+	@layer components {
+		.tag {
+			--tone: var(--ink-soft);
+			display: inline-flex;
+			align-items: center;
+			gap: 0.45rem;
+			color: var(--tone);
+			font-size: var(--text-sm);
+			font-weight: 600;
+			line-height: 1.4;
+			white-space: nowrap;
+		}
+		/* the same lamp the machines of the diorama carry */
+		.tag::before {
+			content: '';
+			width: 0.5rem;
+			height: 0.5rem;
+			border-radius: 50%;
+			background: var(--tone);
+		}
+		.valid {
+			--tone: var(--valid);
+		}
+		.info {
+			--tone: var(--info);
+		}
+		.danger {
+			--tone: var(--danger);
+		}
+		.tx {
+			--tone: var(--tx-light);
+		}
+	}
+</style>

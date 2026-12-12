@@ -1,0 +1,227 @@
+---
+/** Style sheet of the UI parts, with the site's real copy. Development only (see astro.config.mjs). */
+import Base from '../layouts/Base.astro';
+import Button from '../components/ui/Button.astro';
+import Panel from '../components/ui/Panel.astro';
+import Screen from '../components/ui/Screen.astro';
+import Tag from '../components/ui/Tag.astro';
+import Choice from '../components/ui/Choice.astro';
+import Facts from '../components/ui/Facts.astro';
+import SearchField from '../components/ui/SearchField.astro';
+import diorama from '../figures/journey/out/diorama.html?raw';
+import scene from '../figures/journey/out/scene.json';
+import tokens from '../styles/tokens.css?raw';
+
+// the wallet from the journey, so the parts can be judged next to the machine
+const [x, y, w, h] = scene.stations[0].wide;
+const machine = diorama.replace(/viewBox="[^"]+" preserveAspectRatio="none"/, `viewBox="${x - 6} ${y - 6} ${w + 12} ${h + 12}"`);
+
+// contrast is computed from the tokens themselves, never typed by hand
+const token = (name: string) => tokens.match(new RegExp(`--${name}: (#[0-9a-f]{6})`))![1];
+const light = (hex: string) => {
+	const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+	return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const contrast = (a: string, b: string) => {
+	const [hi, lo] = [light(token(a)), light(token(b))].sort((p, q) => q - p);
+	return ((hi + 0.05) / (lo + 0.05)).toFixed(1);
+};
+const inks = [
+	['ink', 'Títulos y datos'],
+	['ink-soft', 'Texto de lectura'],
+	['ink-quiet', 'Notas y ayudas'],
+	['tx', 'Tu transacción y la acción principal'],
+	['valid', 'Válido, confirmado'],
+	['info', 'Información'],
+	['danger', 'Error, alerta'],
+].map(([name, use]) => ({ name, use, ratio: contrast(name, 'plate') }));
+---
+
+<Base title="Hoja de muestra" description="Piezas de la interfaz de TX Terminal.">
+	<main>
+		<header class="hero">
+			<div class="intro">
+				<h1>¿Qué sucede cuando envías Bitcoin?</h1>
+				<p class="lead">Sigue una transacción desde la firma hasta sus confirmaciones, paso a paso y con datos reales.</p>
+				<form class="order">
+					<Choice legend="Monto en BTC" name="monto" value="0.005" data options={['0.001', '0.005', '0.020'].map((v) => ({ value: v, label: v }))} />
+					<Choice legend="Prioridad" name="fee" value="12" options={[{ value: '6', label: 'Baja' }, { value: '12', label: 'Media' }, { value: '24', label: 'Alta' }]} />
+				</form>
+				<div class="actions">
+					<Button variant="primary">Enviar transacción</Button>
+					<Button>Ver fundamentos</Button>
+				</div>
+			</div>
+			<div class="machine" aria-hidden="true" set:html={machine} />
+		</header>
+
+		<section>
+			<h2>Letra</h2>
+			<div class="split">
+				<div class="stack">
+					<h3>Una wallet no guarda bitcoins, guarda claves</h3>
+					<p>Bitcoin no tiene saldos: tiene salidas sin gastar. Tu wallet las junta como billetes para pagar, y el cambio vuelve a ti como una salida nueva. <strong>Entender quién controla las claves</strong> te dice de quién son de verdad.</p>
+					<p class="quiet">Nota: el texto más pequeño de la página mide 13 píxeles.</p>
+				</div>
+				<dl class="fonts">
+					<div><dt style="font-family:var(--font-title);font-weight:600">Barlow</dt><dd>Títulos y botones</dd></div>
+					<div><dt style="font-family:var(--font-text)">IBM Plex Sans</dt><dd>Todo lo que se lee</dd></div>
+					<div><dt style="font-family:var(--font-data)">JetBrains Mono</dt><dd>Solo datos: hashes, montos, direcciones</dd></div>
+				</dl>
+			</div>
+		</section>
+
+		<section>
+			<h2>Color</h2>
+			<p>Cada color tiene un trabajo. El número es su contraste sobre un panel; el mínimo recomendado para leer es 4.5.</p>
+			<ul class="inks" role="list">
+				{inks.map((i) => (
+					<li>
+						<span class="swatch" style={`background:var(--${i.name})`} />
+						<span>{i.use}</span>
+						<span class="ratio">{i.ratio}</span>
+					</li>
+				))}
+			</ul>
+		</section>
+
+		<section>
+			<h2>Paneles y pantallas</h2>
+			<div class="split">
+				<Panel title="Transacción" screws>
+					<Screen label="Monto"><span class="amount">0.005 BTC</span></Screen>
+					<Facts items={[{ name: 'Para', value: 'bc1qxy…w0en3' }, { name: 'Comisión', value: '12 sat/vB' }, { name: 'Bloque', value: '840,000' }]} />
+					<Tag tone="valid">6 confirmaciones</Tag>
+				</Panel>
+				<div class="stack">
+					<Panel title="SegWit">
+						<Screen>bc1q…</Screen>
+						<p>Formato moderno y barato. Es el que usan hoy la mayoría de las wallets personales.</p>
+					</Panel>
+					<div class="tags"><Tag tone="tx">Tu transacción</Tag><Tag tone="info">En mempool</Tag><Tag tone="danger">Fondos robados</Tag><Tag>Sin gastar</Tag></div>
+				</div>
+			</div>
+		</section>
+
+		<section>
+			<h2>Controles</h2>
+			<div class="split">
+				<div class="stack">
+					<SearchField id="muestra-tx" label="Busca una transacción" placeholder="9e12…77af" hint="Escribe los primeros caracteres de su identificador." />
+					<div class="actions">
+						<Button variant="primary">Iniciar misión</Button>
+						<Button>Repetir</Button>
+						<Button disabled>No disponible</Button>
+					</div>
+				</div>
+			</div>
+		</section>
+	</main>
+</Base>
+
+<style>
+	main {
+		display: grid;
+		gap: var(--space-8);
+		width: min(72rem, 100% - 2.5rem);
+		margin-inline: auto;
+		padding-block: var(--space-7) var(--space-8);
+	}
+	section {
+		display: grid;
+		gap: var(--space-5);
+	}
+	.hero {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+		align-items: center;
+		gap: var(--space-7);
+	}
+	.intro,
+	.stack {
+		display: grid;
+		align-content: start;
+		gap: var(--space-5);
+	}
+	.lead {
+		font-size: var(--text-lead);
+	}
+	.order {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-4);
+	}
+	.order > :global(*) {
+		flex: 1 1 14rem;
+	}
+	.actions,
+	.tags {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-3) var(--space-4);
+	}
+	.machine {
+		position: relative;
+		aspect-ratio: 1.1;
+		mask: linear-gradient(to right, transparent, #000 12% 88%, transparent), linear-gradient(#000 80%, transparent);
+		mask-composite: intersect;
+	}
+	/* placed by the journey's script, which does not run here */
+	.machine :global([data-lever-ball]) {
+		display: none;
+	}
+	.split {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: var(--space-6) var(--space-7);
+	}
+	.quiet {
+		color: var(--ink-quiet);
+		font-size: var(--text-sm);
+	}
+	.fonts {
+		display: grid;
+		gap: var(--space-4);
+	}
+	.fonts dt {
+		color: var(--ink);
+		font-size: 1.75rem;
+		line-height: 1.2;
+	}
+	.inks {
+		columns: 2;
+		column-gap: var(--space-7);
+	}
+	.inks li {
+		display: grid;
+		grid-template-columns: auto 1fr auto;
+		align-items: center;
+		gap: var(--space-3);
+		padding-block: var(--space-3);
+		border-bottom: 1px solid var(--line);
+		break-inside: avoid;
+	}
+	.swatch {
+		width: 1.5rem;
+		height: 1.5rem;
+		border-radius: var(--radius-sm);
+	}
+	.ratio {
+		font-family: var(--font-data);
+		font-size: var(--text-md);
+	}
+	.amount {
+		font-size: 2rem;
+		font-weight: 700;
+		line-height: 1.2;
+	}
+	@media (max-width: 52rem) {
+		.hero,
+		.split {
+			grid-template-columns: minmax(0, 1fr);
+		}
+		.inks {
+			columns: 1;
+		}
+	}
+</style>

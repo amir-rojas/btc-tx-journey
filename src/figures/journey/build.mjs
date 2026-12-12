@@ -1035,7 +1035,7 @@ const STATIONS = [
   { wide: cube(92, -18, 0, 210, 48, 58), tall: cube(112, -18, 0, 208, 47, 54) },
   { wide: cube(122, -34, 0, 350, 46, 76), tall: cube(128, -30, 0, 338, 44, 74) },
   { wide: cube(378, -36, 0, 562, 10, 108), tall: cube(384, -36, 4, 556, 8, 106) },
-  { wide: cube(676, -38, 0, 944, 50, 40), tall: cube(744, -38, 0, 912, 50, 40) },
+  { wide: cube(652, -38, 0, 944, 50, 40), tall: cube(744, -38, 0, 912, 50, 40) },
   { wide: cube(572, -34, 0, 832, 46, CRATE_Z + 6 * STACK_PITCH + 6), tall: cube(590, -34, 0, 830, 30, CRATE_Z + 6 * STACK_PITCH + 6) },
 ].map((s) => ({ wide: boxOf(s.wide), tall: boxOf(s.tall) }));
 
@@ -1082,6 +1082,7 @@ const scene = {
   // how far above its place each block starts, so all of them come in from out of view
   stackDrops: M.NEXT.map((_, i) => r1(WINCH_TOP - (i + 1) * STACK_PITCH)),
   linkDrop: 16,
+  vsize: M.VSIZE,
   news: { from: NEWS_FROM, height: M.HEIGHT, reach: r1(Math.max(...NODES.map(nodeDistance)) + 6), nodes: NODES.map((n) => r1(nodeDistance(n))) },
   odoLine: r1(ODO_WIN.z1 - ODO_WIN.z0),
   pow: {
@@ -1104,9 +1105,9 @@ const CSS = `
 --anatomy-lit:#ffb85c;--anatomy-lit-top:#f7931a;--anatomy-lit-shade:#b8650c;
 --anatomy-hi:#e4e2dc;--anatomy-mid:#6c707b;--anatomy-lo:#3b3f48;--anatomy-faint:#262a32;
 --anatomy-halo:#000;--anatomy-halo-opacity:.85;--anatomy-dot:#e4e2dc;
---anatomy-mono:'JetBrains Mono',ui-monospace,monospace}
+--anatomy-mono:var(--font-data),ui-monospace,monospace}
 .jny[data-diorama]{position:absolute;inset:0}
-.jny .iso-svg{position:absolute;inset:0;width:100%;height:100%;overflow:hidden}
+.jny .away{display:none}.jny .iso-svg{position:absolute;top:0;left:0;width:100%;height:100%;transform-origin:0 0;overflow:visible}
 .jny .iso-solid[data-lit]>.iso-shade[data-shade="0"]{fill:#8f4e08}
 .jny .iso-solid[data-lit]>.iso-shade[data-shade="1"]{fill:#a95c0a}
 .jny .iso-solid[data-lit]>.iso-shade[data-shade="2"]{fill:#c06a0d}
@@ -1191,7 +1192,45 @@ const svg = k.figureSvg({
   className: "jny-svg",
 }).replace(`viewBox="0 0 ${VIEW[2]} ${VIEW[3]}"`, `viewBox="${VIEW.join(" ")}" preserveAspectRatio="none"`);
 
-const fragment = `<div class="jny iso" data-theme="dark" data-diorama><style>${k.ISO_CSS.replace(/\.iso\b(?![-\w])/g, ".jny.iso")}${CSS}</style>${svg}</div>`;
+// The page moves the whole drawing as one layer, so a stroke can't keep a constant width on screen
+// by itself (that would lay out every path again on each frame). Widths are in world units instead,
+// times --pen, which the page sets once per screen size.
+const inWorldUnits = (css) =>
+  css
+    .replace(/\.iso-svg path,\.iso-svg circle\{vector-effect:non-scaling-stroke\}/, ".iso-svg{stroke-width:calc(1px*var(--pen,.4))}")
+    .replace(/--anatomy-weight:([\d.]+)px/g, "--anatomy-weight:calc($1px*var(--pen,.4))")
+    .replace(/\{[^{}]*\}/g, (rule) => (rule.includes("vector-effect:none") ? rule : rule.replace(/stroke-width:([\d.]+)(?:px)?(?=[;}])/g, "stroke-width:calc($1px*var(--pen,.4))")));
+
+// "L12.3 4.5L12.8 4.1" -> "l.5-.4": the same polylines in about half the bytes. Steps are taken
+// between rounded points, so nothing drifts.
+const n10 = (v) => {
+  const s = (Math.abs(v) / 10).toString().replace(/^0\./, ".");
+  return v < 0 ? `-${s}` : s;
+};
+const pair = (x, y) => n10(x) + (y < 0 ? "" : " ") + n10(y);
+const compactPath = (d) => {
+  if (!/^(?:[ML]-?\d+(?:\.\d)? -?\d+(?:\.\d)?|Z)+$/.test(d)) return d;
+  let [x, y, sx, sy, out, last] = [0, 0, 0, 0, "", ""];
+  for (const [, op, a, b] of d.matchAll(/([MLZ])(?:(-?[\d.]+) (-?[\d.]+))?/g)) {
+    if (op === "Z") {
+      out += "z";
+      [x, y, last] = [sx, sy, "z"];
+      continue;
+    }
+    const [nx, ny] = [Math.round(a * 10), Math.round(b * 10)];
+    if (op === "M") {
+      out += `M${pair(nx, ny)}`;
+      [sx, sy] = [nx, ny];
+    } else {
+      const step = pair(nx - x, ny - y);
+      out += last === "l" ? (step[0] === "-" ? step : ` ${step}`) : `l${step}`;
+    }
+    [x, y, last] = [nx, ny, op === "M" ? "M" : "l"];
+  }
+  return out;
+};
+
+const fragment = `<div class="jny iso" data-theme="dark" data-diorama><style>${inWorldUnits(k.ISO_CSS.replace(/\.iso\b(?![-\w])/g, ".jny.iso") + CSS)}</style>${svg.replace(/ d="([^"]*)"/g, (_, d) => ` d="${compactPath(d)}"`)}</div>`;
 mkdirSync(OUT, { recursive: true });
 writeFileSync(join(OUT, "diorama.html"), fragment);
 writeFileSync(join(OUT, "scene.json"), JSON.stringify(scene));

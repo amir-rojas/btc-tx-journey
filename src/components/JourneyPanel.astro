@@ -1,0 +1,231 @@
+---
+/**
+ * The instrument panel of the journey: state of the transaction, sound, and the index of steps
+ * with the current one open. The script in txJourneySim.ts drives it through the data attributes.
+ */
+import Tag from './ui/Tag.astro';
+import { STEPS } from '../data/journey';
+---
+
+<section class="panel" data-panel aria-label="Pasos del viaje">
+	<div class="head">
+		<span class="txid">4b3f…a2d1</span>
+		<Tag tone="info" data-status>Firmando</Tag>
+		<button type="button" data-sound aria-label="Sonido" aria-pressed="true">
+			<svg viewBox="0 0 24 24" aria-hidden="true">
+				<path d="M4 9.5 H7.5 L12 5.5 V18.5 L7.5 14.5 H4 Z"></path>
+				<path class="on" d="M15.5 9 A4.5 4.5 0 0 1 15.5 15 M18 6.5 A8 8 0 0 1 18 17.5"></path>
+				<path class="off" d="M15.5 9.5 L20.5 14.5 M20.5 9.5 L15.5 14.5"></path>
+			</svg>
+		</button>
+	</div>
+	<ol role="list">
+		{
+			STEPS.map((s, i) => (
+				<li data-step class:list={{ open: i === 0 }}>
+					<span class="rail" aria-hidden="true" />
+					<a href={`#paso-${i + 1}`}>
+						<span class="num">{i + 1}</span>
+						{s.name}
+					</a>
+					<div class="text">
+						<p>{s.text}</p>
+					</div>
+				</li>
+			))
+		}
+	</ol>
+</section>
+
+<style>
+	@layer components {
+		.panel {
+			align-self: center;
+			padding: var(--space-3) var(--space-5) var(--space-4);
+			border: 1px solid #3b414d;
+			border-radius: var(--radius);
+			background: var(--plate);
+			box-shadow:
+				inset 0 1px 0 #2b303a,
+				0 5px 0 var(--plate-edge),
+				0 24px 48px rgb(0 0 0 / 0.4);
+			opacity: 0;
+			visibility: hidden;
+			transition:
+				opacity 300ms,
+				visibility 300ms;
+			/* opening a step must not lay out the machine again */
+			contain: layout;
+		}
+		.panel.live {
+			opacity: 1;
+			visibility: visible;
+		}
+		.head {
+			display: grid;
+			grid-template-columns: auto 1fr auto;
+			align-items: center;
+			gap: var(--space-4);
+			margin-bottom: var(--space-2);
+			border-bottom: 1px solid var(--line);
+			padding-bottom: var(--space-2);
+		}
+		.txid {
+			color: var(--ink);
+			font-family: var(--font-data);
+			font-size: var(--text-md);
+		}
+		button {
+			display: grid;
+			place-items: center;
+			width: 2.75rem;
+			height: 2.75rem;
+			margin-right: -0.75rem;
+			padding: 0;
+			border: 0;
+			border-radius: var(--radius);
+			background: none;
+			color: var(--ink-soft);
+			cursor: pointer;
+		}
+		svg {
+			width: 1.5rem;
+			fill: none;
+			stroke: currentColor;
+			stroke-width: 1.7;
+			stroke-linecap: round;
+			stroke-linejoin: round;
+		}
+		[aria-pressed='true'] .off,
+		[aria-pressed='false'] .on {
+			display: none;
+		}
+		li {
+			position: relative;
+			display: grid;
+			grid-template-rows: auto 0fr;
+			padding-left: var(--space-5);
+			transition: grid-template-rows var(--ease);
+		}
+		li.open {
+			grid-template-rows: auto 1fr;
+		}
+		/* how far your transaction has come */
+		.rail {
+			position: absolute;
+			inset: 0 auto 0 0;
+			width: 3px;
+			background: var(--line);
+		}
+		.rail::after {
+			content: '';
+			position: absolute;
+			inset: 0;
+			background: var(--tx);
+			transform: scaleY(var(--fill, 0));
+			transform-origin: 0 0;
+		}
+		a {
+			display: flex;
+			flex-wrap: wrap; /* lets align-content centre the line while the number keeps the baseline */
+			align-content: center;
+			align-items: baseline;
+			gap: var(--space-3);
+			min-height: 2.75rem;
+			color: var(--ink-quiet);
+			font: 600 var(--text-body) / 1.2 var(--font-title);
+			text-decoration: none;
+			transition: color var(--ease);
+		}
+		.num {
+			min-width: 1ch;
+			font-family: var(--font-data);
+			font-size: var(--text-md);
+			font-weight: 400;
+		}
+		.open a {
+			color: var(--ink);
+			font-size: var(--title-sm);
+		}
+		.text {
+			overflow: hidden;
+			opacity: 0;
+			transition: opacity var(--ease);
+		}
+		.open .text {
+			opacity: 1;
+		}
+		p {
+			/* the same height for every step, so the list never jumps */
+			min-height: calc(4lh + var(--space-2));
+			font-size: 1rem;
+			line-height: 1.55;
+		}
+		@media (hover: hover) {
+			a:hover,
+			button:hover {
+				color: var(--ink);
+			}
+		}
+
+		@media (max-width: 64rem) {
+			p {
+				min-height: calc(5lh + var(--space-2));
+			}
+		}
+		/* low windows: only the step you are in */
+		@media (max-height: 35rem) {
+			li:not(.open) {
+				display: none;
+			}
+		}
+		/* phones and portrait tablets: a bar of six segments over the current step */
+		@media (max-width: 43.7rem), (max-width: 56.2rem) and (orientation: portrait) {
+			.panel {
+				align-self: end;
+				padding: var(--space-1) var(--space-4) var(--space-3);
+			}
+			.head {
+				margin: 0;
+				padding: 0;
+				border: 0;
+			}
+			ol {
+				display: grid;
+				grid-template-columns: repeat(6, 1fr);
+				column-gap: 4px;
+			}
+			li,
+			li:not(.open) {
+				display: contents;
+			}
+			.rail {
+				position: relative;
+				inset: auto;
+				grid-row: 1;
+				width: auto;
+				height: 4px;
+				border-radius: 2px;
+				overflow: hidden;
+			}
+			.rail::after {
+				transform: scaleX(var(--fill, 0));
+			}
+			li a,
+			li .text {
+				grid-column: 1 / -1;
+			}
+			li:not(.open) :is(a, .text) {
+				display: none;
+			}
+			a {
+				min-height: 2.5rem;
+			}
+			p {
+				max-width: none;
+				min-height: 3lh;
+				line-height: 1.5;
+			}
+		}
+	}
+</style>

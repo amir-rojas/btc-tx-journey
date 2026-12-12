@@ -1,0 +1,128 @@
+@import './tokens.css';
+
+/* going from one page to another is animated by the browser itself, without any script */
+@media (prefers-reduced-motion: no-preference) {
+	@view-transition {
+		navigation: auto;
+	}
+	/* only for links used on the page itself: arriving from another one goes straight to the place */
+	html:focus-within {
+		scroll-behavior: smooth;
+	}
+	/* one page leaves before the other arrives: two texts on top of each other can't be read */
+	::view-transition-old(root) {
+		animation: page-out 90ms linear both;
+	}
+	::view-transition-new(root) {
+		animation: page-in 220ms 70ms ease-out both;
+	}
+	@keyframes page-out {
+		to {
+			opacity: 0;
+		}
+	}
+	@keyframes page-in {
+		from {
+			opacity: 0;
+		}
+	}
+	/* the bars are the same on every page, so they stay put */
+	::view-transition-old(topbar),
+	::view-transition-old(tabbar) {
+		display: none;
+	}
+	::view-transition-new(topbar),
+	::view-transition-new(tabbar) {
+		animation: none;
+	}
+	::view-transition-group(*) {
+		animation-duration: 260ms;
+		animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+	}
+}
+
+@layer reset {
+	*,
+	*::before,
+	*::after {
+		box-sizing: border-box;
+	}
+	body,
+	h1,
+	h2,
+	h3,
+	p,
+	dl,
+	dd,
+	ul,
+	ol,
+	figure {
+		margin: 0;
+	}
+	[hidden] {
+		display: none !important;
+	}
+	ul[role='list'],
+	ol[role='list'] {
+		padding: 0;
+		list-style: none;
+	}
+	button,
+	input {
+		font: inherit;
+		color: inherit;
+	}
+}
+
+@layer base {
+	html {
+		background: var(--bench);
+		scrollbar-gutter: stable;
+		-webkit-text-size-adjust: 100%;
+	}
+	body {
+		color: var(--ink-soft);
+		font: 400 var(--text-body) / 1.6 var(--font-text);
+	}
+	h1,
+	h2,
+	h3 {
+		color: var(--ink);
+		font-family: var(--font-title);
+		font-weight: 600;
+		line-height: 1.12;
+		text-wrap: balance;
+	}
+	h1 {
+		font-size: var(--title-lg);
+		font-weight: 700;
+		line-height: 1.02;
+		letter-spacing: -0.015em;
+	}
+	h2 {
+		font-size: var(--title-md);
+	}
+	h3 {
+		font-size: var(--title-sm);
+	}
+	p {
+		max-width: var(--measure);
+		text-wrap: pretty;
+	}
+	strong {
+		color: var(--ink);
+		font-weight: 600;
+	}
+	a {
+		color: var(--ink);
+		text-decoration-color: var(--line-strong);
+		text-underline-offset: 0.2em;
+	}
+	a:hover {
+		text-decoration-color: currentColor;
+	}
+	:focus-visible {
+		outline: 2px solid var(--tx-light);
+		outline-offset: 3px;
+	}
+}

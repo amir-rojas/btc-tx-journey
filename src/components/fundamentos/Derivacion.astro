@@ -1,0 +1,140 @@
+---
+/** From the phrase to the address, with real values. Both controls are answered by scripts/keys.ts. */
+import Choice from '../ui/Choice.astro';
+import Panel from '../ui/Panel.astro';
+import Screen from '../ui/Screen.astro';
+import Tag from '../ui/Tag.astro';
+import { STAGES } from '../../data/fundamentos';
+
+interface Props {
+	wallets: { phrase: string; keys: { private: string; public: string; addresses: Record<string, string> }[] }[];
+}
+const { wallets } = Astro.props;
+const [{ phrase, keys }] = wallets;
+const values = { phrase, private: keys[0].private, public: keys[0].public, address: keys[0].addresses.segwit };
+const numbered = (n: number) => Array.from({ length: n }, (_, i) => ({ value: String(i), label: String(i + 1) }));
+---
+
+<section>
+	<div class="intro">
+		<h2>De la frase a la dirección</h2>
+		<p>Cada valor se calcula a partir del anterior. Cambia de dirección y verás que la frase no se mueve: con ella basta para recuperar todas las demás.</p>
+	</div>
+	<Panel screws>
+		<form data-keys autocomplete="off">
+			<Choice legend="Frase" name="wallet" value="0" data options={numbered(wallets.length)} />
+			<Choice legend="Dirección" name="index" value="0" data options={numbered(keys.length)} />
+		</form>
+		<ol role="list">
+			{
+				STAGES.map((s) => (
+					<li>
+						<div class="what">
+							<h3>{s.name}</h3>
+							<Tag tone={s.tone}>{s.who}</Tag>
+							<p>{s.text}</p>
+						</div>
+						<Screen class="value">
+							<span data-key={s.key}>{values[s.key]}</span>
+						</Screen>
+						{s.next && (
+							<div class="gate">
+								<svg viewBox="0 0 24 40" aria-hidden="true">
+									<path d="M12 0 V36 M5 28 L12 36 L19 28" />
+								</svg>
+								<span>{s.next}</span>
+							</div>
+						)}
+					</li>
+				))
+			}
+		</ol>
+		<p class="note"><strong>Solo funciona hacia abajo.</strong> De una dirección nadie puede volver a la clave privada, así que compartirla no pone en peligro tus fondos. Sí deja ver su saldo y sus movimientos.</p>
+		<p class="warning">Estas frases son ejemplos públicos. No envíes fondos a sus direcciones: cualquiera puede gastarlos.</p>
+	</Panel>
+	<script is:inline type="application/json" id="wallets" set:html={JSON.stringify(wallets)} />
+</section>
+
+<script>
+	import { initKeys } from '../../scripts/keys';
+	initKeys();
+</script>
+
+<style>
+	section {
+		display: grid;
+		gap: var(--space-5);
+	}
+	.intro {
+		display: grid;
+		gap: var(--space-3);
+	}
+	form {
+		display: grid;
+		grid-template-columns: minmax(0, 3fr) minmax(0, 5fr);
+		gap: var(--space-4);
+		max-width: 32rem;
+		margin-bottom: var(--space-4);
+	}
+	li {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+		align-items: center;
+		column-gap: var(--space-6);
+	}
+	.what {
+		display: grid;
+		grid-template-columns: auto 1fr;
+		align-items: center;
+		gap: var(--space-1) var(--space-4);
+	}
+	.what p {
+		grid-column: 1 / -1;
+		font-size: 1rem;
+	}
+	li :global(.value) {
+		justify-content: center;
+		min-height: 5.25rem;
+		font-size: 1rem;
+	}
+	.gate {
+		grid-column: 2;
+		display: flex;
+		align-items: center;
+		gap: var(--space-3);
+		padding: var(--space-2) var(--space-4);
+		color: var(--ink-quiet);
+		font-size: var(--text-md);
+	}
+	svg {
+		flex: none;
+		width: 1.5rem;
+		height: 2.5rem;
+		fill: none;
+		stroke: var(--line-strong);
+		stroke-width: 2;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+	}
+	.note {
+		margin-top: var(--space-4);
+		padding-top: var(--space-4);
+		border-top: 1px solid var(--line);
+		max-width: none;
+	}
+	.warning {
+		max-width: none;
+		color: var(--danger);
+		font-size: var(--text-md);
+	}
+	@media (max-width: 52rem) {
+		li {
+			grid-template-columns: minmax(0, 1fr);
+			row-gap: var(--space-3);
+		}
+		.gate {
+			grid-column: 1;
+			padding-block: 0 var(--space-3);
+		}
+	}
+</style>

@@ -1,27 +1,12 @@
 ---
-import Layout from '../layouts/Layout.astro';
-import Nav from '../components/Nav.astro';
+import Site from '../layouts/Site.astro';
 import ViajeBtc from '../components/ViajeBtc.astro';
-import Explorador from '../components/Explorador.astro';
-import Fundamentos from '../components/Fundamentos.astro';
-import EthSoon from '../components/EthSoon.astro';
 ---
 
-<Layout>
-	<Nav />
+<Site
+	section="viaje"
+	title="¿Qué sucede cuando envías Bitcoin? · TX Terminal"
+	description="Sigue una transacción de Bitcoin paso a paso en una animación interactiva: firma, mempool, minería, bloque y confirmaciones."
+>
 	<ViajeBtc />
-	<Explorador />
-	<Fundamentos />
-	<EthSoon />
-
-	<script type="module">
-		import { init } from '../scripts/txJourneySim';
-		import { initChrome } from '../scripts/txChrome';
-		import { initExplorer } from '../scripts/txExplorer';
-		import { initMision } from '../scripts/txMision';
-		init();
-		initChrome();
-		initExplorer();
-		initMision();
-	</script>
-</Layout>
+</Site>

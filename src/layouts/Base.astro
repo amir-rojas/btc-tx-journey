@@ -1,0 +1,58 @@
+---
+import { Font } from 'astro:assets';
+import '../styles/base.css';
+
+interface Props {
+	title: string;
+	description: string;
+	index?: boolean;
+}
+const { title, description, index = true } = Astro.props;
+// shared links need full addresses, so these wait for `site` in astro.config.mjs
+const page = Astro.site && new URL(Astro.url.pathname.replace(/(index)?\.html$/, ''), Astro.site);
+---
+
+<!doctype html>
+<html lang="es">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+		<title>{title}</title>
+		<meta name="description" content={description} />
+		{!index && <meta name="robots" content="noindex" />}
+		{page && index && <link rel="canonical" href={page} />}
+		<meta property="og:type" content="website" />
+		<meta property="og:site_name" content="TX Terminal" />
+		<meta property="og:locale" content="es" />
+		<meta property="og:title" content={title} />
+		<meta property="og:description" content={description} />
+		{page && <meta property="og:url" content={page} />}
+		{
+			Astro.site && (
+				<>
+					<meta property="og:image" content={new URL('/compartir.png', Astro.site)} />
+					<meta property="og:image:width" content="1200" />
+					<meta property="og:image:height" content="630" />
+					<meta property="og:image:alt" content="Una wallet firma un pago de Bitcoin" />
+					<meta name="twitter:card" content="summary_large_image" />
+				</>
+			)
+		}
+		<meta name="color-scheme" content="dark" />
+		<meta name="theme-color" content="#0b0c0f" />
+		<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+		<link rel="icon" href="/favicon.ico" />
+		<!-- fixes the layer order whatever order the stylesheets arrive in -->
+		<style is:inline>
+			@layer reset, tokens, base, components;
+		</style>
+		<!-- only what the first screen needs is preloaded -->
+		<Font cssVariable="--font-title" preload={[{ weight: 700 }, { weight: 600 }]} />
+		<Font cssVariable="--font-text" preload={[{ weight: 400 }]} />
+		<Font cssVariable="--font-data" />
+		<slot name="head" />
+	</head>
+	<body>
+		<slot />
+	</body>
+</html>

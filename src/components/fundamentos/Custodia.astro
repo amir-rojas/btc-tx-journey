@@ -1,0 +1,92 @@
+---
+import Tag from '../ui/Tag.astro';
+import { CUSTODY } from '../../data/fundamentos';
+---
+
+<section>
+	<h2>¿Quién guarda las claves?</h2>
+	<div class="sides">
+		{
+			CUSTODY.map((side) => (
+				<div class:list={['side', { own: side.own }]}>
+					<h3>{side.owner}</h3>
+					<p class="summary">{side.summary}</p>
+					{side.places.map((p) => (
+						<div class="place">
+							<h4>{p.name}</h4>
+							<Tag tone={p.state === 'Conectada' ? 'info' : 'neutral'}>{p.state}</Tag>
+							<p>{p.good}</p>
+							<p>
+								<strong>Riesgo:</strong> {p.risk}
+							</p>
+						</div>
+					))}
+				</div>
+			))
+		}
+	</div>
+</section>
+
+<style>
+	section {
+		display: grid;
+		gap: var(--space-5);
+	}
+	.sides {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		border: 1px solid var(--line);
+		border-radius: var(--radius);
+		overflow: hidden;
+	}
+	.side {
+		display: grid;
+		grid-template-rows: subgrid;
+		grid-row: span 4;
+		row-gap: 0;
+		padding: var(--space-6);
+	}
+	.own {
+		background: var(--plate);
+		border-left: 1px solid var(--line);
+	}
+	.side h3 {
+		font-size: 1.5rem;
+	}
+	.summary {
+		padding-block: var(--space-2) var(--space-5);
+	}
+	.place {
+		display: grid;
+		grid-template-columns: 1fr auto;
+		align-content: start;
+		align-items: center;
+		gap: var(--space-2) var(--space-4);
+		padding-block: var(--space-5);
+		border-top: 1px solid var(--line);
+	}
+	.place:last-child {
+		padding-bottom: 0;
+	}
+	h4 {
+		margin: 0;
+		color: var(--ink);
+		font: 600 var(--text-body) / 1.2 var(--font-title);
+	}
+	.place p {
+		grid-column: 1 / -1;
+		font-size: 1rem;
+	}
+	@media (max-width: 52rem) {
+		.sides {
+			grid-template-columns: minmax(0, 1fr);
+		}
+		.side {
+			padding: var(--space-5);
+		}
+		.own {
+			border-left: 0;
+			border-top: 1px solid var(--line);
+		}
+	}
+</style>

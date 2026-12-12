@@ -2,14 +2,15 @@
  * Scroll-driven transaction journey, drawn as an isometric workbench diorama.
  *
  * The scene is built once by `src/figures/journey/build.mjs` (an SVG inlined into
- * ViajeBtc.astro plus `scene.json` with the camera boxes, axis vectors and every token's
+ * ViajeBtc.astro, plus `scene.json` with the camera boxes, axis vectors and every token's
  * waypoints). This module only maps scroll progress to a stage value `s` in [0, 6] and
- * writes transforms, viewBox and text on prebuilt refs; nothing is rebuilt per frame.
+ * writes transforms and text on prebuilt refs; nothing is rebuilt per frame.
  *
  *   s 0..1 FIRMA · 1..2 MEMPOOL · 2..3 SELECCIÓN · 3..4 PROOF OF WORK · 4..5 BLOQUE · 5..6 CONFIRMACIONES
  */
 
 import scene from '../figures/journey/out/scene.json';
+import { BEATS, COVER_BEATS, stageOf } from '../data/timeline';
 import { chime, isSoundEnabled, primeAudio, setSoundEnabled, tick } from './txSound';
 
 type Vec = [number, number];
@@ -17,14 +18,14 @@ type Box = [number, number, number, number];
 type Waypoint = { s: number; p: number[]; c: string };
 type CraneWaypoint = Waypoint & { id: number };
 
-const ORANGE = '#f7931a';
+/** Text and colour of the state lamp in each stage. */
 const STATUS: [string, string][] = [
-	['FIRMANDO', '#5b8cff'],
-	['EN MEMPOOL', '#5b8cff'],
-	['SELECCIONADA', '#9d7bff'],
-	['MINANDO…', '#f7931a'],
-	['EN BLOQUE', '#f7931a'],
-	['CONFIRMADA', '#3ddc84'],
+	['Firmando', 'info'],
+	['En mempool', 'info'],
+	['Seleccionada', 'info'],
+	['Minando', 'tx'],
+	['En bloque', 'tx'],
+	['Confirmada', 'valid'],
 ];
 
 const clamp = (x: number, a: number, b: number) => Math.max(a, Math.min(b, x));
@@ -35,27 +36,6 @@ const sm = (a: number, b: number, x: number) => {
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const io = (s: number, a: number, b: number, c: number, d: number) => sm(a, b, s) * (1 - sm(c, d, s));
 const f2 = (v: number) => (Math.round(v * 100) / 100).toString();
-
-/**
- * How much scroll each stage gets. Selection is longer because the crane makes nine trips, and
- * proof of work because the first tries have to be readable;
- * the height of #tx-sim is set so the other stages keep their original pace.
- */
-const PACE = [1.4, 1, 1.9, 1.5, 1.3, 1.6];
-const PACE_SUM = PACE.reduce((a, b) => a + b, 0);
-/** Scroll progress 0..1 -> stage value 0..6, and back. */
-const stageOf = (P: number) => {
-	let left = P * PACE_SUM;
-	for (let i = 0; i < PACE.length; i++) {
-		if (left <= PACE[i]) return i + left / PACE[i];
-		left -= PACE[i];
-	}
-	return PACE.length;
-};
-const progressOf = (s: number) => {
-	const i = Math.min(PACE.length - 1, Math.floor(s));
-	return (PACE.slice(0, i).reduce((a, b) => a + b, 0) + (s - i) * PACE[i]) / PACE_SUM;
-};
 
 /** Screen offset (viewBox units) of a world displacement. */
 const AX = scene.axes as { x: Vec; y: Vec; z: Vec };
@@ -80,20 +60,20 @@ function writer() {
 }
 
 export function init(): void {
-	const sim = document.getElementById('tx-sim');
-	const sticky = document.getElementById('tx-sticky');
-	const svg = sticky?.querySelector<SVGSVGElement>('[data-diorama] svg');
-	if (!sim || !sticky || !svg) return;
+	const sim = document.querySelector<HTMLElement>('[data-journey]');
+	const stage = sim?.querySelector<HTMLElement>('[data-stage]');
+	const diorama = stage?.querySelector<HTMLElement>('[data-diorama]');
+	const svg = diorama?.querySelector('svg');
+	const hero = sim?.querySelector<HTMLElement>('[data-hero]');
+	const heroView = hero?.querySelector<HTMLElement>('[data-hero-view]');
+	if (!sim || !stage || !svg || !hero || !heroView) return;
 
-	const overlays = [...sticky.querySelectorAll<HTMLElement>('[data-stage]')];
-	const navBtns = [...sticky.querySelectorAll<HTMLButtonElement>('[data-nav]')];
-	const navWrap = sticky.querySelector<HTMLElement>('[data-navwrap]');
-	const prog = sticky.querySelector<HTMLElement>('[data-prog]');
-	const hud = sticky.querySelector<HTMLElement>('[data-hud]');
-	const statusEl = sticky.querySelector<HTMLElement>('[data-status]');
-	const captionWrap = sticky.querySelector<HTMLElement>('.tx-caption-wrap');
-	const ticks = [...sticky.querySelectorAll<HTMLElement>('[data-tick]')];
-	if (!navWrap || !prog || !hud || !statusEl) return;
+	const panel = stage.querySelector<HTMLElement>('[data-panel]');
+	const stageView = stage.querySelector<HTMLElement>('[data-stage-view]');
+	const statusEl = stage.querySelector<HTMLElement>('[data-status]');
+	const steps = [...stage.querySelectorAll<HTMLElement>('[data-step]')];
+	const rails = steps.map((el) => el.querySelector('.rail'));
+	if (!panel || !stageView) return;
 
 	const set = writer();
 	const q = <T extends Element = SVGGElement>(sel: string) => svg.querySelector<T>(sel);
@@ -186,51 +166,114 @@ export function init(): void {
 	const boardCount = q<SVGTextElement>('[data-board-count]');
 	const cellEls = qa('[data-cell]');
 
-	// ---- choices from the hero ----
+	// ---- choices from the hero: its radio buttons are the only place where they are kept ----
+	const order = hero.querySelector<HTMLFormElement>('[data-order]');
 	let monto = 0.005;
 	let fee = 12;
 	const applyChoices = () => {
+		const picked = order && new FormData(order);
+		monto = Number(picked?.get('monto') ?? monto);
+		fee = Number(picked?.get('fee') ?? fee);
 		const a = monto.toFixed(3);
 		amountEls.forEach((el) => (el.textContent = a));
 		amountBtcEls.forEach((el) => (el.textContent = `${a} BTC`));
+		document.querySelectorAll('[data-fact="monto"]').forEach((el) => (el.textContent = `${a} BTC`));
+		document.querySelectorAll('[data-fact="comision"]').forEach((el) => (el.textContent = `${(fee * scene.vsize).toLocaleString('en-US')} sat`));
 		if (slipFee) slipFee.textContent = `COMISIÓN ${fee} sat/vB`;
 		depthEls.forEach((el) => el.classList.toggle('on', Number((el as SVGElement).dataset.depth) === fee));
 		wake();
 	};
 
-	// ---- layout: the part of the stage not covered by the nav, side nav and caption ----
+	// ---- layout: the page leaves two gaps, one in the cover and one in the stage, and the camera fills them ----
 	let W = 0;
 	let H = 0;
 	let MOB = false;
 	let safe = { x: 0, y: 0, w: 1, h: 1 };
+	/** The gap the cover leaves for the wallet, and how much scroll the cover takes. */
+	let cover = { x: 0, y: 0, w: 1, h: 1 };
+	let coverLen = 1;
+	/** Scroll position of the track and its length without the cover, in pixels. */
+	let trackTop = 0;
+	let trackLen = 1;
+	/** Scale the drawing is laid out at. The camera only ever shrinks it, so it stays sharp. */
+	let drawn = 0;
 	const measure = () => {
-		const r = sticky.getBoundingClientRect();
+		const r = stage.getBoundingClientRect();
 		W = r.width;
 		H = r.height;
 		// portrait tablets (<900px) also use the phone framing, as the canvas version did
 		MOB = W < 700 || (W < 900 && H > W);
-		const top = MOB ? 74 : 78;
-		const cap = captionWrap?.getBoundingClientRect();
-		const capTop = cap && cap.height ? cap.top - r.top : H - 180;
-		const bottom = Math.max(top + 120, capTop - 10);
-		const nav = !MOB && getComputedStyle(navWrap).display !== 'none' ? navWrap.getBoundingClientRect() : null;
-		const left = nav && nav.width ? nav.right - r.left + 28 : 16;
-		safe = { x: left, y: top, w: Math.max(120, W - 24 - left), h: bottom - top };
+		const view = stageView.getBoundingClientRect();
+		safe = { x: view.left - r.left, y: view.top - r.top, w: view.width, h: view.height };
+		const home = hero.getBoundingClientRect();
+		const gap = heroView.getBoundingClientRect();
+		cover = { x: gap.left - home.left, y: gap.top - home.top, w: gap.width, h: gap.height };
+		coverLen = home.height;
+		trackTop = sim.offsetTop;
+		trackLen = Math.max(1, sim.clientHeight - window.innerHeight - coverLen);
+		layOut();
 		wake();
 	};
 
 	// ---- motion state ----
-	let sSmoothed = 0;
-	let lastNav = -1;
+	/*
+	 * The playhead. The scroll says how far to go; the animation gets there at its own rhythm, so a
+	 * hard flick of the wheel never turns the machines into a blur. The page itself is never held back.
+	 * When the scroll gets too far ahead the picture fades and opens again next to the destination,
+	 * like a cut in a film. Everything here is in beats (see data/timeline.ts) and seconds.
+	 */
+	const TOP_SPEED = 0.95;
+	const CUT_BEYOND = 2;
+	const CUT_LEAD = 0.3;
+	const FADE_OUT = 0.14;
+	const FADE_IN = 0.28;
+	/** Longest the picture stays dark if the scroll doesn't settle. */
+	const DARK_MAX = 0.5;
+	let beat = NaN;
+	/** False while the browser may still be putting the scroll where the reader left it. */
+	let arrived = false;
+	let pace = 0;
+	let lastGoal = NaN;
+	let goalPace = 0;
+	let cutting = false;
+	let light = 1;
+	let dark = 0;
+
+	/** Moves the playhead towards `goal`. Returns true when it jumped instead of playing. */
+	const play = (goal: number, dt: number, still: boolean): boolean => {
+		if (still || !arrived || Number.isNaN(beat)) {
+			[beat, pace, lastGoal, goalPace, cutting, light] = [goal, 0, goal, 0, false, 1];
+			return true;
+		}
+		goalPace += ((goal - lastGoal) / dt - goalPace) * (1 - Math.exp(-dt / 0.08));
+		lastGoal = goal;
+		// a critically damped follow with a speed limit: it starts and lands softly
+		const wanted = clamp((goal - beat) / 0.2, -TOP_SPEED, TOP_SPEED);
+		pace += (wanted - pace) * (1 - Math.exp(-dt / 0.05));
+		beat += pace * dt;
+		if (Math.abs(goal - beat) < 2e-4 && Math.abs(pace) < 2e-3) [beat, pace] = [goal, 0];
+
+		if (Math.abs(goal - beat) > CUT_BEYOND) cutting = true;
+		if (!cutting) {
+			light = Math.min(1, light + dt / FADE_IN);
+			return false;
+		}
+		light = Math.max(0, light - dt / FADE_OUT);
+		dark = light > 0 ? 0 : dark + dt;
+		if (light > 0 || (Math.abs(goalPace) > 1.5 && dark < DARK_MAX)) return false;
+		const way = Math.sign(goal - beat);
+		[beat, pace, cutting] = [goal - way * CUT_LEAD, way * TOP_SPEED, false];
+		return true;
+	};
+	let lastStep = -1;
 	let confsBefore = 0;
 	let lastT = 0;
 	let raf = 0;
 	let visible = false;
 
-	const progress = () => {
-		const range = sim.clientHeight - window.innerHeight;
-		return clamp((window.scrollY - sim.offsetTop) / range, 0, 1);
-	};
+	const progress = () => clamp((window.scrollY - trackTop - coverLen) / trackLen, 0, 1);
+	/** 0 on the cover, 1 once it has scrolled away. */
+	const uncovered = () => clamp((window.scrollY - trackTop) / coverLen, 0, 1);
 
 	// one token: where it is (container + world position) at stage s
 	const place = <T extends Waypoint>(w: T[], s: number): T => {
@@ -584,22 +627,83 @@ export function init(): void {
 		heardBefore = heard;
 	};
 
-	const camera = (s: number) => {
+	/*
+	 * The camera. The drawing is laid out once per screen size and then moved as a single layer with a
+	 * CSS transform, which the browser does without touching its 5,900 shapes. Changing the viewBox
+	 * instead lays all of them out again on every frame.
+	 */
+	const boxes = () => scene.stations.map((st) => (MOB ? st.tall : st.wide) as Box);
+	const fit = (gap: { w: number; h: number }, w: number, h: number) => Math.min(gap.w / w, gap.h / h);
+
+	function layOut(): void {
+		const scales = [...boxes().map((b) => fit(safe, b[2], b[3])), fit(cover, boxes()[0][2], boxes()[0][3])];
+		const top = Math.max(...scales);
+		// the address bar of a phone changes the height a little all the time: not worth a new layout
+		if (drawn >= top && drawn < top * 1.08) return;
+		drawn = top * 1.03;
+		const [, , w, h] = scene.view;
+		Object.assign(svg!.style, { width: `${f2(w * drawn)}px`, height: `${f2(h * drawn)}px` });
+		// strokes are one pixel wide, on average, over the six stations
+		const mean = Math.exp(scales.reduce((sum, k) => sum + Math.log(k), 0) / scales.length);
+		diorama!.style.setProperty('--pen', (1 / mean).toFixed(3));
+	}
+
+	/*
+	 * Machines out of the picture are hidden, so the browser has fewer shapes to go through when
+	 * something changes. Parts that travel along the bench are left alone: where they were built says
+	 * nothing about where they are.
+	 */
+	const TRAVELS = ['ti', 'mine', 'air', 'crate', 'jib', 'trolley', 'hook', 'hook-air', 'hook-above', 'lid-hang', 'lid-crate', 'link', 'stack', 'winch', 'up-chain', 'slider', 'splash', 'news', 'lever', 'lever-ball', 'key', 'pen', 'pen-arm', 'pen-lift', 'ink']
+		.map((name) => `[data-${name}]`)
+		.join();
+	// measured on screen: getBBox() would leave out the transform of the part itself
+	const toScene = svg.getScreenCTM()!.inverse();
+	const scenery = [...svg.children]
+		.filter((el): el is SVGGraphicsElement => el instanceof SVGGraphicsElement && !(el instanceof SVGDefsElement) && !el.matches(TRAVELS) && !el.querySelector(TRAVELS))
+		.map((el) => {
+			const b = el.getBoundingClientRect();
+			const start = new DOMPoint(b.left, b.top).matrixTransform(toScene);
+			const end = new DOMPoint(b.right, b.bottom).matrixTransform(toScene);
+			return { el, from: start.x, to: end.x, top: start.y, bottom: end.y, shown: true };
+		})
+		.filter((part) => part.to > part.from || part.bottom > part.top);
+	let seen: Box = [0, 0, 0, 0];
+	const cull = (x: number, y: number, w: number, h: number) => {
+		// looked at again only after the camera has used up part of the margin
+		const m = w * 0.12;
+		if (Math.abs(x - seen[0]) < m / 2 && Math.abs(y - seen[1]) < m / 2 && Math.abs(w - seen[2]) < m / 2) return;
+		seen = [x, y, w, h];
+		for (const part of scenery) {
+			const shown = part.to > x - m && part.from < x + w + m && part.bottom > y - m && part.top < y + h + m;
+			if (shown !== part.shown) part.el.classList.toggle('away', !shown);
+			part.shown = shown;
+		}
+	};
+
+	let lastView = [0, 0, 0];
+	const camera = (s: number, open: number) => {
 		let cs = 0;
 		for (let i = 1; i < 6; i++) cs += sm(i - 0.14, i + 0.16, s);
 		const i0 = Math.min(4, Math.floor(cs));
 		const u = cs - i0;
-		const pick = (i: number) => (MOB ? scene.stations[i].tall : scene.stations[i].wide) as Box;
-		const a = pick(i0);
-		const b = pick(Math.min(5, i0 + 1));
+		const a = boxes()[i0];
+		const b = boxes()[i0 + 1];
 		const bx = lerp(a[0] + a[2] / 2, b[0] + b[2] / 2, u);
 		const by = lerp(a[1] + a[3] / 2, b[1] + b[3] / 2, u);
 		const bw = lerp(a[2], b[2], u);
 		const bh = lerp(a[3], b[3], u);
-		const k = Math.min(safe.w / bw, safe.h / bh);
-		const vx = bx - (safe.x + safe.w / 2) / k;
-		const vy = by - (safe.y + safe.h / 2) / k;
-		set(svg, 'viewBox', `${f2(vx)} ${f2(vy)} ${f2(W / k)} ${f2(H / k)}`);
+		// from the gap in the cover to the middle of the stage
+		const o = sm(0.1, 1, open);
+		const k = lerp(fit(cover, bw, bh), fit(safe, bw, bh), o);
+		const x = lerp(cover.x + cover.w / 2, safe.x + safe.w / 2, o) - (bx - scene.view[0]) * k;
+		const y = lerp(cover.y + cover.h / 2, safe.y + safe.h / 2, o) - (by - scene.view[1]) * k;
+		// while it travels, the picture is moved as it is; once it stops it is drawn sharp again.
+		// Only then: with the camera still, a layer of its own makes the moving parts slower to draw.
+		const travels = Math.abs(x - lastView[0]) + Math.abs(y - lastView[1]) > 0.05 || Math.abs(k - lastView[2]) > 1e-5;
+		lastView = [x, y, k];
+		set(svg, 'style.will-change', travels ? 'transform' : 'auto');
+		set(svg, 'style.transform', `translate3d(${f2(x)}px,${f2(y)}px,0) scale(${(k / drawn).toFixed(5)})`);
+		cull(scene.view[0] - x / k, scene.view[1] - y / k, W / k, H / k);
 	};
 
 	const frame = (tms: number) => {
@@ -608,43 +712,40 @@ export function init(): void {
 		lastT = tms;
 		const still = reduced.matches;
 		const P = progress();
-		const target = stageOf(P);
-		sSmoothed = still ? target : sSmoothed + (target - sSmoothed) * (1 - Math.exp(-dt / 0.12));
-		if (Math.abs(target - sSmoothed) < 1e-4) sSmoothed = target;
-		const s = sSmoothed;
+		const goal = P > 0 ? P * BEATS : (uncovered() - 1) * COVER_BEATS;
+		const jumped = play(goal, dt, still);
+		const now = stageOf(beat);
+		const s = Math.max(0, now);
+		const open = clamp(now + 1, 0, 1);
+		set(diorama, 'style.opacity', f2(light));
 
-		// ---- page chrome (same behaviour as before) ----
-		prog.style.width = (P * 100).toFixed(2) + '%';
-		set(navWrap, 'style.opacity', P > 0.005 && !MOB ? '1' : '0');
-		set(hud, 'style.opacity', P > 0.005 ? '1' : '0');
-		const cur = clamp(Math.floor(s), 0, 5);
+		// ---- the panel takes over from the cover ----
+		// (with the page itself, not with the playhead: they are part of what is being scrolled)
+		panel.classList.toggle('live', uncovered() > 0.8);
+		set(hero, 'style.opacity', f2(1 - sm(0.2, 0.7, uncovered())));
+		// during a cut the panel follows the scroll, so the reader can see where it is going
+		const at = cutting ? Math.max(0, stageOf(goal)) : s;
+		const cur = clamp(Math.floor(at), 0, 5);
 		// the token is only selected once the crane has hold of it
-		let st = STATUS[cur === 2 && s < mineGrip() ? 1 : cur];
-		const deep = confirmationsAt(s);
-		if (cur === 0 && s >= VALID_AT) st = ['FIRMADA', STATUS[0][1]];
-		if (cur === 5 && deep < 6) st = [`${deep} ${deep === 1 ? 'CONFIRMACIÓN' : 'CONFIRMACIONES'}`, STATUS[4][1]];
+		let st = STATUS[cur === 2 && at < mineGrip() ? 1 : cur];
+		const deep = confirmationsAt(at);
+		if (cur === 0 && at >= VALID_AT) st = ['Firmada', 'valid'];
+		if (cur === 5 && deep < 6) st = [`${deep} ${deep === 1 ? 'confirmación' : 'confirmaciones'}`, 'tx'];
 		set(statusEl, 'text', st[0]);
-		set(statusEl, 'style.color', st[1]);
-		set(statusEl, 'style.border-color', st[1] + '66');
-		if (cur !== lastNav) {
-			navBtns.forEach((b, i) => {
-				b.style.color = i === cur ? ORANGE : '#5b5f6b';
-				b.style.fontWeight = i === cur ? '700' : '400';
+		set(statusEl, 'class', `tag ${st[1]}`);
+		rails.forEach((el, i) => set(el, 'style.--fill', f2(clamp(at - i, 0, 1))));
+		if (cur !== lastStep) {
+			steps.forEach((el, i) => {
+				el.classList.toggle('open', i === cur);
+				const link = el.querySelector('a');
+				if (i === cur) link?.setAttribute('aria-current', 'step');
+				else link?.removeAttribute('aria-current');
 			});
-			ticks.forEach((tk, i) => {
-				tk.style.height = i === cur ? '100%' : '0';
-				tk.style.top = i === cur ? '0' : '50%';
-			});
-			if (lastNav >= 0) tick(600 + cur * 70, 0.07, 0.035);
-			lastNav = cur;
+			if (lastStep >= 0 && !cutting) tick(600 + cur * 70, 0.07, 0.035);
+			lastStep = cur;
 		}
-		overlays.forEach((el, i) => {
-			const o = io(s, i + 0.12, i + 0.32, i + 0.78, i + 0.98);
-			set(el, 'style.opacity', (i === 5 ? sm(5.12, 5.32, s) : o).toFixed(3));
-			set(el, 'style.transform', `translateY(${((1 - o) * 10).toFixed(1)}px)`);
-		});
 
-		camera(s);
+		camera(s, open);
 		// the water only moves while the pool is in view
 		const swimming = !still && s > 0.8 && s < 3.15;
 		if (swimming) bobTime += dt;
@@ -697,13 +798,16 @@ export function init(): void {
 		});
 		levelEls.forEach((el, i) => el.classList.toggle('on', i < n));
 		set(shackleEl, 'transform', `translate(0 ${f2(-3.4 * (1 - sm(5.8, 5.84, s)))})`);
-		if (n > confsBefore && s > 5) safe ? chime() : tick(300 + n * 60, 0.09, 0.04);
+		if (n > confsBefore && s > 5 && !jumped) safe ? chime() : tick(300 + n * 60, 0.09, 0.04);
 		confsBefore = n;
 		translateZ(slider, level * scene.stackPitch);
 
-		const busy = swimming || Math.abs(target - sSmoothed) > 0;
+		const busy = swimming || beat !== goal || pace !== 0 || light < 1;
 		if (busy && visible) raf = requestAnimationFrame(frame);
-		else lastT = 0;
+		else {
+			lastT = 0;
+			set(svg, 'style.will-change', 'auto');
+		}
 	};
 
 	const translateY = (el: Element, dy: number) => set(el, 'transform', `translate(0 ${f2(dy)})`);
@@ -717,67 +821,45 @@ export function init(): void {
 		(entries) => {
 			visible = entries[entries.length - 1].isIntersecting;
 			if (visible) wake();
+			// nobody saw the rest: start from wherever the scroll is when it comes back
+			else beat = NaN;
 		},
 		{ rootMargin: '120px 0px' },
 	).observe(sim);
 	window.addEventListener('scroll', wake, { passive: true });
-	// the stage changes size on resize and when the view is hidden and shown again (tabs, BTC/ETH)
-	new ResizeObserver(measure).observe(sticky);
+	// the stage changes size on resize and when the fonts arrive
+	const sizes = new ResizeObserver(measure);
+	sizes.observe(stage);
+	sizes.observe(hero);
+	sizes.observe(stageView);
 	reduced.addEventListener?.('change', wake);
 	measure();
 
-	const goStage = (i: number) => {
-		const range = sim.clientHeight - window.innerHeight;
-		window.scrollTo({ top: sim.offsetTop + progressOf(i + (i === 0 ? 0.68 : i === 1 ? 0.7 : 0.45)) * range, behavior: reduced.matches ? 'auto' : 'smooth' });
-	};
-	navBtns.forEach((b) => {
-		const i = Number(b.dataset.goto);
-		b.addEventListener('click', () => goStage(i));
-	});
-	document.getElementById('start-sim-btn')?.addEventListener('click', () => {
+	hero.querySelector('[data-start]')?.addEventListener('click', () => {
 		primeAudio();
 		tick(660, 0.1);
-		window.scrollTo({ top: sim.offsetTop + window.innerHeight * 0.35, behavior: reduced.matches ? 'auto' : 'smooth' });
+		window.scrollTo({ top: trackTop + coverLen + window.innerHeight * 0.35, behavior: reduced.matches ? 'auto' : 'smooth' });
 	});
-	document.getElementById('restart-btn')?.addEventListener('click', () => {
-		window.scrollTo({ top: 0, behavior: reduced.matches ? 'auto' : 'smooth' });
-	});
-
-	// amount / fee pickers
-	const heroMonto = document.getElementById('hero-monto');
-	const heroFee = document.getElementById('hero-fee');
-	document.querySelectorAll<HTMLButtonElement>('[data-monto]').forEach((btn) => {
-		const v = Number(btn.dataset.monto);
-		btn.addEventListener('click', () => {
-			monto = v;
-			document.querySelectorAll('[data-monto]').forEach((b) => b.classList.toggle('active', b === btn));
-			if (heroMonto) heroMonto.textContent = monto.toFixed(3);
-			applyChoices();
-		});
-	});
-	document.querySelectorAll<HTMLButtonElement>('[data-fee]').forEach((btn) => {
-		const v = Number(btn.dataset.fee);
-		btn.addEventListener('click', () => {
-			fee = v;
-			document.querySelectorAll('[data-fee]').forEach((b) => b.classList.toggle('active', b === btn));
-			if (heroFee) heroFee.textContent = fee + ' sat/vB';
-			applyChoices();
-		});
-	});
+	order?.addEventListener('change', applyChoices);
 	applyChoices();
 
-	// sound toggle
-	const soundBtn = document.getElementById('sound-toggle');
-	if (soundBtn) {
-		soundBtn.textContent = isSoundEnabled() ? '♪ ON' : '♪ OFF';
-		soundBtn.addEventListener('click', () => {
-			const next = !isSoundEnabled();
-			setSoundEnabled(next);
-			soundBtn.textContent = next ? '♪ ON' : '♪ OFF';
-			if (next) {
-				primeAudio();
-				tick(880, 0.08);
-			}
-		});
-	}
+	// the first picture is drawn right away, and only then shown
+	cancelAnimationFrame(raf);
+	frame(performance.now());
+	diorama!.dataset.ready = '';
+	const arrive = () => setTimeout(() => (arrived = true), 100);
+	if (document.readyState === 'complete') arrive();
+	else window.addEventListener('load', arrive, { once: true });
+
+	const soundBtn = panel.querySelector<HTMLButtonElement>('[data-sound]');
+	soundBtn?.setAttribute('aria-pressed', String(isSoundEnabled()));
+	soundBtn?.addEventListener('click', () => {
+		const next = !isSoundEnabled();
+		setSoundEnabled(next);
+		soundBtn.setAttribute('aria-pressed', String(next));
+		if (next) {
+			primeAudio();
+			tick(880, 0.08);
+		}
+	});
 }

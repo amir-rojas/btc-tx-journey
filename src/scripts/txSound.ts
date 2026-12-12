@@ -7,10 +7,21 @@
  */
 
 let ctx: AudioContext | null = null;
+const KEY = 'tx-sonido';
 let enabled = true;
+try {
+	enabled = localStorage.getItem(KEY) !== 'off';
+} catch {
+	/* storage unavailable: sound just starts on */
+}
 
 export function setSoundEnabled(v: boolean): void {
 	enabled = v;
+	try {
+		localStorage.setItem(KEY, v ? 'on' : 'off');
+	} catch {
+		/* the choice lasts until the page is left */
+	}
 }
 
 export function isSoundEnabled(): boolean {
@@ -19,6 +30,8 @@ export function isSoundEnabled(): boolean {
 
 function audio(): AudioContext | null {
 	if (!ctx) {
+		// browsers only allow sound after the reader has touched the page
+		if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return null;
 		try {
 			const Ctor = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
 			ctx = new Ctor();

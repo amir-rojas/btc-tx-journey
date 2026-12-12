@@ -1,0 +1,100 @@
+---
+/**
+ * The cover of the journey. It has no picture of its own: it lies over the first screen of the
+ * stage, and `data-hero-view` is the gap where the journey's camera frames the real wallet.
+ */
+import Button from './ui/Button.astro';
+import Choice from './ui/Choice.astro';
+
+const amounts = ['0.001', '0.005', '0.020'].map((v) => ({ value: v, label: v }));
+const priorities = [
+	{ value: '6', label: 'Baja' },
+	{ value: '12', label: 'Media' },
+	{ value: '24', label: 'Alta' },
+];
+---
+
+<section class="hero" data-hero>
+	<div class="intro">
+		<h1>¿Qué sucede cuando envías Bitcoin?</h1>
+		<p class="lead">Sigue una transacción desde la firma hasta sus confirmaciones, paso a paso.</p>
+		<form class="order" data-order autocomplete="off">
+			<Choice legend="Monto en BTC" name="monto" value="0.005" data options={amounts} />
+			<Choice legend="Prioridad" name="fee" value="12" options={priorities} />
+		</form>
+		<div class="actions">
+			<Button variant="primary" data-start>Enviar transacción</Button>
+			<Button href="/fundamentos" class="aside">Ver fundamentos</Button>
+		</div>
+	</div>
+	<div data-hero-view></div>
+</section>
+
+<style>
+	@layer components {
+		.hero {
+			position: absolute;
+			inset: 0 0 auto;
+			z-index: 1;
+			display: grid;
+			grid-template-columns: minmax(0, 32rem) minmax(0, 1fr);
+			gap: var(--space-7);
+			min-height: 100svh;
+			padding: calc(var(--topbar) + var(--space-5)) max(1.25rem, (100% - 78rem) / 2) var(--space-5);
+			/* the stage underneath stays reachable */
+			pointer-events: none;
+		}
+		.intro {
+			display: grid;
+			align-content: center;
+			gap: var(--space-5);
+		}
+		.intro > * {
+			pointer-events: auto;
+		}
+		.lead {
+			max-width: 30ch;
+			font-size: var(--text-lead);
+			line-height: 1.5;
+		}
+		.order {
+			display: grid;
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+			gap: var(--space-4);
+		}
+		.actions {
+			display: flex;
+			flex-wrap: wrap;
+			gap: var(--space-4);
+		}
+		@media (max-width: 21rem) {
+			.order {
+				grid-template-columns: minmax(0, 1fr) !important;
+			}
+		}
+		@media (max-width: 43.7rem), (max-width: 56.2rem) and (orientation: portrait) {
+			.hero {
+				grid-template-columns: minmax(0, 1fr);
+				grid-template-rows: auto minmax(13rem, 1fr);
+				gap: var(--space-4);
+				padding-block: calc(var(--topbar) + var(--space-5)) calc(var(--tabbar) + env(safe-area-inset-bottom, 0px) + var(--space-2));
+			}
+			.intro {
+				gap: var(--space-4);
+			}
+			.lead {
+				max-width: 40ch;
+			}
+			.order {
+				gap: var(--space-3);
+			}
+			/* the bar at the bottom already goes there */
+			.actions :global(.aside) {
+				display: none;
+			}
+			.actions :global(.key) {
+				flex: 1;
+			}
+		}
+	}
+</style>

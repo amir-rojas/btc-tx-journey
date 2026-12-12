@@ -1,0 +1,108 @@
+---
+/** The same phrase and position in the four address formats, and what each costs to spend. */
+import Screen from '../ui/Screen.astro';
+import { FORMATS, RATE } from '../../data/fundamentos';
+
+interface Props {
+	addresses: Record<string, string>;
+}
+const { addresses } = Astro.props;
+const widest = Math.max(...FORMATS.map((f) => f.vsize));
+const sats = (vsize: number) => Math.ceil(vsize * RATE).toLocaleString('en-US');
+---
+
+<section id="direcciones">
+	<div class="intro">
+		<h2>El prefijo dice qué tipo de dirección es</h2>
+		<p>Estas cuatro salen de la frase que elegiste arriba. Todas reciben igual, pero gastar desde unas cuesta más que desde otras, porque ocupan más espacio en el bloque.</p>
+	</div>
+	<ul role="list">
+		{
+			FORMATS.map((f) => (
+				<li>
+					<div class="what">
+						<h3>
+							{f.name} <span class="code">{f.code}</span>
+						</h3>
+						<p>{f.text}</p>
+					</div>
+					<div class="data">
+						<Screen>
+							<span><b>{f.prefix}</b><span data-key={f.key} data-skip={f.prefix.length}>{addresses[f.key].slice(f.prefix.length)}</span></span>
+						</Screen>
+						<div class="cost">
+							<span class="bar" style={`--size:${f.vsize / widest}`} aria-hidden="true" />
+							<span>
+								Gastarla ocupa {f.vsize} vB: {sats(f.vsize)} sat
+							</span>
+						</div>
+					</div>
+				</li>
+			))
+		}
+	</ul>
+	<p class="quiet">Costo de una entrada a {RATE} sat/vB, la prioridad media de la portada.</p>
+</section>
+
+<style>
+	section {
+		display: grid;
+		gap: var(--space-5);
+		scroll-margin-top: calc(var(--topbar) + var(--space-5));
+	}
+	.intro {
+		display: grid;
+		gap: var(--space-3);
+	}
+	li {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+		align-items: center;
+		gap: var(--space-4) var(--space-7);
+		padding-block: var(--space-5);
+		border-top: 1px solid var(--line);
+	}
+	.what,
+	.data {
+		display: grid;
+		gap: var(--space-2);
+	}
+	.what p {
+		font-size: 1rem;
+	}
+	.code {
+		margin-left: var(--space-2);
+		color: var(--ink-quiet);
+		font: 400 var(--text-md) / 1 var(--font-data);
+	}
+	b {
+		color: var(--info);
+	}
+	.cost {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) 17rem;
+		align-items: center;
+		gap: var(--space-4);
+		font-size: var(--text-md);
+	}
+	.bar {
+		height: 0.5rem;
+		border-radius: 2px;
+		background: linear-gradient(var(--info) 0 0) 0 / calc(var(--size) * 100%) no-repeat var(--line);
+	}
+	.quiet {
+		color: var(--ink-quiet);
+		font-size: var(--text-md);
+	}
+	@media (max-width: 52rem) {
+		li {
+			grid-template-columns: minmax(0, 1fr);
+		}
+	}
+	@media (max-width: 30rem) {
+		.cost {
+			grid-template-columns: minmax(0, 1fr);
+			gap: var(--space-2);
+		}
+	}
+</style>

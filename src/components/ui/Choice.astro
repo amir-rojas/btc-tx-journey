@@ -1,0 +1,89 @@
+---
+/** Pick one of a few values. Native radios: keyboard and screen readers work without a script. */
+interface Props {
+	legend: string;
+	name: string;
+	options: { value: string; label: string }[];
+	value: string;
+	/** Amounts and hashes use the data typeface. */
+	data?: boolean;
+}
+const { legend, name, options, value, data = false } = Astro.props;
+---
+
+<fieldset class:list={{ data }}>
+	<legend>{legend}</legend>
+	<div class="slots">
+		{
+			options.map((o) => (
+				<label>
+					<input type="radio" name={name} value={o.value} checked={o.value === value} />
+					<span>{o.label}</span>
+				</label>
+			))
+		}
+	</div>
+</fieldset>
+
+<style>
+	@layer components {
+		fieldset {
+			min-width: 0;
+			margin: 0;
+			padding: 0;
+			border: 0;
+		}
+		legend {
+			padding: 0 0 var(--space-2);
+			font-size: var(--text-md);
+		}
+		.slots {
+			display: grid;
+			grid-auto-columns: minmax(0, 1fr);
+			grid-auto-flow: column;
+			gap: 3px;
+			padding: 3px;
+			border: 1px solid #343944;
+			border-radius: var(--radius);
+			background: var(--screen);
+		}
+		label {
+			position: relative;
+			cursor: pointer;
+		}
+		input {
+			position: absolute;
+			inset: 0;
+			width: 100%;
+			height: 100%;
+			margin: 0;
+			opacity: 0;
+			cursor: inherit;
+		}
+		span {
+			display: grid;
+			place-items: center;
+			min-height: 2.75rem;
+			border-radius: 6px;
+			font: 600 var(--text-body) / 1 var(--font-title);
+			transition: background-color var(--ease);
+		}
+		.data span {
+			font: 400 var(--text-md) / 1 var(--font-data);
+		}
+		input:checked + span {
+			background: #333945;
+			box-shadow: inset 0 1px 0 #4b5261;
+			color: var(--ink);
+		}
+		input:focus-visible + span {
+			outline: 2px solid var(--tx-light);
+			outline-offset: 2px;
+		}
+		@media (hover: hover) {
+			label:hover input:not(:checked) + span {
+				background: var(--plate);
+			}
+		}
+	}
+</style>

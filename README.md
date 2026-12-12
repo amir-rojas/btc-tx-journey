@@ -1,43 +1,36 @@
-# Astro Starter Kit: Minimal
+# TX Terminal
 
-```sh
-pnpm create astro@latest -- --template minimal
-```
+A Spanish-language site that follows a Bitcoin transaction from the signature to its confirmations, as an isometric machine that moves with the scroll. Built with Astro and plain TypeScript, with no runtime dependencies.
 
-> 🧑‍🚀 **Seasoned astronaut?** Delete this file. Have fun!
+## Commands
 
-## 🚀 Project Structure
+| Command | What it does |
+| :-- | :-- |
+| `pnpm install` | Installs the dependencies |
+| `pnpm dev` | Development server at `localhost:4321` (the UI parts are at `/muestra`) |
+| `pnpm build` | Builds the site into `dist/` |
+| `pnpm astro check` | Checks the types |
+| `node src/figures/journey/build.mjs` | Draws the machines again. Run it after changing `model.mjs` or `build.mjs`, and commit `out/` |
+| `node src/lib/keys.test.mjs` | Checks the key derivation against known addresses |
 
-Inside of your Astro project, you'll see the following folders and files:
+Set `SITE_URL` in `astro.config.mjs` to the public address. While it is empty, canonical links and the picture of shared links are left out.
 
-```text
-/
-├── public/
-├── src/
-│   └── pages/
-│       └── index.astro
-└── package.json
-```
+## Where things are
 
-Astro looks for `.astro` or `.md` files in the `src/pages/` directory. Each page is exposed as a route based on its file name.
+| Path | Contents |
+| :-- | :-- |
+| `src/pages/` | `/`, `/fundamentos`, `/ethereum` and the 404 page |
+| `src/data/` | All the copy and the settings of the journey. `timeline.ts` sets how much scroll each step takes |
+| `src/components/ui/` | Shared parts: buttons, panels, screens, choices |
+| `src/styles/` | Design tokens and base styles |
+| `src/figures/journey/` | The drawing: `model.mjs` has the facts, `build.mjs` the geometry, `out/` the result |
+| `src/scripts/txJourneySim.ts` | Plays the journey: playhead, camera and machines |
+| `src/lib/keys.mjs` | Derives the example keys at build time |
 
-There's nothing special about `src/components/`, but that's where we like to put any Astro/React/Vue/Svelte/Preact components.
+## How the journey moves
 
-Any static assets, like images, can be placed in the `public/` directory.
+- The scroll only says how far to go. The playhead gets there at its own speed, and cuts to the destination when the scroll is far ahead (`TOP_SPEED` and `CUT_BEYOND` in `txJourneySim.ts`).
+- The camera moves the whole drawing with one CSS transform. Don't animate `viewBox`: it lays out thousands of shapes on every frame.
+- With reduced motion, every step shows its state without animation.
 
-## 🧞 Commands
-
-All commands are run from the root of the project, from a terminal:
-
-| Command                   | Action                                           |
-| :------------------------ | :----------------------------------------------- |
-| `pnpm install`             | Installs dependencies                            |
-| `pnpm dev`             | Starts local dev server at `localhost:4321`      |
-| `pnpm build`           | Build your production site to `./dist/`          |
-| `pnpm preview`         | Preview your build locally, before deploying     |
-| `pnpm astro ...`       | Run CLI commands like `astro add`, `astro check` |
-| `pnpm astro -- --help` | Get help using the Astro CLI                     |
-
-## 👀 Want to learn more?
-
-Feel free to check [our documentation](https://docs.astro.build) or jump into our [Discord server](https://astro.build/chat).
+Pushing to `main` deploys to Cloudflare (`wrangler.jsonc`).

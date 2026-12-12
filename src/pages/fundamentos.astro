@@ -1,0 +1,55 @@
+---
+import Site from '../layouts/Site.astro';
+import Button from '../components/ui/Button.astro';
+import Custodia from '../components/fundamentos/Custodia.astro';
+import Derivacion from '../components/fundamentos/Derivacion.astro';
+import Direcciones from '../components/fundamentos/Direcciones.astro';
+import { PHRASES } from '../data/fundamentos';
+import { walletOf } from '../lib/keys.mjs';
+
+const wallets = PHRASES.map((phrase) => walletOf(phrase, 5));
+---
+
+<Site
+	section="fundamentos"
+	title="Claves, direcciones y wallets · TX Terminal"
+	description="Cómo salen de una frase las claves y direcciones de Bitcoin, qué dice el prefijo de una dirección y quién guarda tus claves."
+>
+	<div class="page">
+		<header>
+			<h1>Una wallet no guarda bitcoins, guarda claves</h1>
+			<p>Los bitcoins están en la cadena de bloques. Lo que tienes tú es lo que permite moverlos.</p>
+		</header>
+		<Derivacion wallets={wallets} />
+		<Direcciones addresses={wallets[0].keys[0].addresses} />
+		<Custodia />
+		<footer>
+			<h2>Mira esa clave en acción</h2>
+			<p>En el primer paso del viaje, la clave privada firma un pago sin salir de la wallet.</p>
+			<Button variant="primary" href="/#paso-1">Ver cómo firma</Button>
+		</footer>
+	</div>
+</Site>
+
+<style>
+	.page {
+		display: grid;
+		gap: var(--space-8);
+		width: min(72rem, 100% - 2.5rem);
+		margin-inline: auto;
+		padding-block: calc(var(--topbar) + var(--space-7)) var(--space-8);
+	}
+	header,
+	footer {
+		display: grid;
+		justify-items: start;
+		gap: var(--space-4);
+	}
+	h1 {
+		max-width: 24ch;
+	}
+	header p {
+		max-width: 46ch;
+		font-size: var(--text-lead);
+	}
+</style>
