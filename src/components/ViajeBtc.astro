@@ -1,5 +1,7 @@
 ---
 import Glosario from './Glosario.astro';
+// built by `node src/figures/journey/build.mjs`
+import diorama from '../figures/journey/out/diorama.html?raw';
 ---
 
 <div id="view-viaje" class="tx-view active">
@@ -74,12 +76,12 @@ import Glosario from './Glosario.astro';
 				SCROLL ↓
 			</div>
 		</section>
-		<div id="tx-sim" style="height:960vh;position:relative;">
+		<div id="tx-sim" style="height:1291vh;position:relative;">
 			<div
 				id="tx-sticky"
 				style="position:sticky;top:0;height:100vh;height:100dvh;overflow:hidden;background-image:linear-gradient(rgba(242,241,237,.02) 1px, transparent 1px),linear-gradient(90deg, rgba(242,241,237,.02) 1px, transparent 1px);background-size:64px 64px;"
 			>
-				<canvas id="tx-canvas" style="position:absolute;inset:0;width:100%;height:100%;display:block;"></canvas>
+				<Fragment set:html={diorama} />
 				<div style="position:absolute;inset:0;pointer-events:none;background:radial-gradient(120% 90% at 50% 50%, transparent 55%, rgba(5,6,8,.55) 100%);">
 				</div>
 				<div data-prog style="position:absolute;top:0;left:0;height:2px;width:0%;background:linear-gradient(90deg,#f7931a,#ffb85c);box-shadow:0 0 10px rgba(247,147,26,.8);">
@@ -128,23 +130,23 @@ import Glosario from './Glosario.astro';
 						</div>
 						<div data-stage="1" style="position:absolute;inset:0;opacity:0;display:flex;flex-direction:column;gap:10px;align-items:center;text-align:center;">
 							<div style="font-family:'JetBrains Mono',monospace;font-size:10.5px;letter-spacing:.28em;color:#f7931a;">STEP 02 / 06 — MEMPOOL</div>
-							<p style="margin:0;color:#c9c8c2;line-height:1.5;">La transacción se transmite a la red y queda temporalmente en el mempool esperando ser incluida en un bloque.</p>
+							<p style="margin:0;color:#c9c8c2;line-height:1.5;">Al transmitirse, tu transacción cae al mempool y espera. Cuanto más paga por vByte, más cerca de la superficie flota.</p>
 						</div>
 						<div data-stage="2" style="position:absolute;inset:0;opacity:0;display:flex;flex-direction:column;gap:10px;align-items:center;text-align:center;">
 							<div style="font-family:'JetBrains Mono',monospace;font-size:10.5px;letter-spacing:.28em;color:#f7931a;">STEP 03 / 06 — SELECCIÓN</div>
-							<p style="margin:0;color:#c9c8c2;line-height:1.5;">Un minero selecciona transacciones del mempool y las prioriza según sus comisiones.</p>
+							<p style="margin:0;color:#c9c8c2;line-height:1.5;">Un minero arma su bloque: toma primero las que más pagan por vByte. Las que no caben siguen esperando.</p>
 						</div>
 						<div data-stage="3" style="position:absolute;inset:0;opacity:0;display:flex;flex-direction:column;gap:10px;align-items:center;text-align:center;">
 							<div style="font-family:'JetBrains Mono',monospace;font-size:10.5px;letter-spacing:.28em;color:#f7931a;">STEP 04 / 06 — PROOF OF WORK</div>
-							<p style="margin:0;color:#c9c8c2;line-height:1.5;">Millones de intentos por segundo hasta encontrar un hash válido para el bloque.</p>
+							<p style="margin:0;color:#c9c8c2;line-height:1.5;">Es una lotería: el minero cambia el nonce y prueba suerte, una y otra vez, hasta que el hash empieza con suficientes ceros.</p>
 						</div>
 						<div data-stage="4" style="position:absolute;inset:0;opacity:0;display:flex;flex-direction:column;gap:10px;align-items:center;text-align:center;">
 							<div style="font-family:'JetBrains Mono',monospace;font-size:10.5px;letter-spacing:.28em;color:#f7931a;">STEP 05 / 06 — BLOQUE AGREGADO</div>
-							<p style="margin:0;color:#c9c8c2;line-height:1.5;">El bloque válido se propaga por la red y todos los nodos convergen en la misma cadena.</p>
+							<p style="margin:0;color:#c9c8c2;line-height:1.5;">Cada bloque guarda el hash del anterior: por eso es una cadena. Los nodos verifican el nuevo y lo agregan.</p>
 						</div>
 						<div data-stage="5" style="position:absolute;inset:0;opacity:0;display:flex;flex-direction:column;gap:10px;align-items:center;text-align:center;">
 							<div style="font-family:'JetBrains Mono',monospace;font-size:10.5px;letter-spacing:.28em;color:#f7931a;">STEP 06 / 06 — CONFIRMACIONES</div>
-							<p style="margin:0;color:#c9c8c2;line-height:1.5;">Cada bloque adicional entierra más profundamente tu transacción: más confirmaciones, más irreversible.</p>
+							<p style="margin:0;color:#c9c8c2;line-height:1.5;">Cada bloque que llega encima entierra más tu transacción. Con 6 confirmaciones se considera irreversible en la práctica.</p>
 						</div>
 					</div>
 				</div>

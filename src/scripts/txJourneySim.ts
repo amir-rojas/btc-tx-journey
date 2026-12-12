@@ -1,41 +1,89 @@
 /**
- * Canvas-driven scroll simulation for the tx journey page.
+ * Scroll-driven transaction journey, drawn as an isometric workbench diorama.
  *
- * Faithful port of the Claude Design "Viaje de una Transaccion.dc.html"
- * component logic (a DCLogic/React class with refs) into plain DOM +
- * requestAnimationFrame, since this Astro project has no React runtime.
- * The `velocidad` Claude Design editor tweak-knob is dropped; velocity is
- * hardcoded to 1 (its default).
+ * The scene is built once by `src/figures/journey/build.mjs` (an SVG inlined into
+ * ViajeBtc.astro plus `scene.json` with the camera boxes, axis vectors and every token's
+ * waypoints). This module only maps scroll progress to a stage value `s` in [0, 6] and
+ * writes transforms, viewBox and text on prebuilt refs; nothing is rebuilt per frame.
+ *
+ *   s 0..1 FIRMA · 1..2 MEMPOOL · 2..3 SELECCIÓN · 3..4 PROOF OF WORK · 4..5 BLOQUE · 5..6 CONFIRMACIONES
  */
 
+import scene from '../figures/journey/out/scene.json';
 import { chime, isSoundEnabled, primeAudio, setSoundEnabled, tick } from './txSound';
 
-type Pt = { x: number; y: number };
-type Node = { x: number; y: number; ph: number };
-type Cloud = { ang: number; rad: number; sp: number; sz: number; fee: number };
-type ChainItem = { n: number; i: number; mine?: boolean };
+type Vec = [number, number];
+type Box = [number, number, number, number];
+type Waypoint = { s: number; p: number[]; c: string };
+type CraneWaypoint = Waypoint & { id: number };
+
+const ORANGE = '#f7931a';
+const STATUS: [string, string][] = [
+	['FIRMANDO', '#5b8cff'],
+	['EN MEMPOOL', '#5b8cff'],
+	['SELECCIONADA', '#9d7bff'],
+	['MINANDO…', '#f7931a'],
+	['EN BLOQUE', '#f7931a'],
+	['CONFIRMADA', '#3ddc84'],
+];
+
+const clamp = (x: number, a: number, b: number) => Math.max(a, Math.min(b, x));
+const sm = (a: number, b: number, x: number) => {
+	const t = clamp((x - a) / (b - a), 0, 1);
+	return t * t * (3 - 2 * t);
+};
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+const io = (s: number, a: number, b: number, c: number, d: number) => sm(a, b, s) * (1 - sm(c, d, s));
+const f2 = (v: number) => (Math.round(v * 100) / 100).toString();
+
+/**
+ * How much scroll each stage gets. Selection is longer because the crane makes nine trips, and
+ * proof of work because the first tries have to be readable;
+ * the height of #tx-sim is set so the other stages keep their original pace.
+ */
+const PACE = [1, 1, 1.9, 1.5, 1.3, 1.6];
+const PACE_SUM = PACE.reduce((a, b) => a + b, 0);
+/** Scroll progress 0..1 -> stage value 0..6, and back. */
+const stageOf = (P: number) => {
+	let left = P * PACE_SUM;
+	for (let i = 0; i < PACE.length; i++) {
+		if (left <= PACE[i]) return i + left / PACE[i];
+		left -= PACE[i];
+	}
+	return PACE.length;
+};
+const progressOf = (s: number) => {
+	const i = Math.min(PACE.length - 1, Math.floor(s));
+	return (PACE.slice(0, i).reduce((a, b) => a + b, 0) + (s - i) * PACE[i]) / PACE_SUM;
+};
+
+/** Screen offset (viewBox units) of a world displacement. */
+const AX = scene.axes as { x: Vec; y: Vec; z: Vec };
+const screenOf = (dx: number, dy: number, dz: number): Vec => [
+	AX.x[0] * dx + AX.y[0] * dy + AX.z[0] * dz,
+	AX.x[1] * dx + AX.y[1] * dy + AX.z[1] * dz,
+];
+
+/** Writes an attribute only when its text changes, so idle frames touch nothing. */
+function writer() {
+	const last = new WeakMap<Element, Map<string, string>>();
+	return (el: Element | null | undefined, name: string, value: string) => {
+		if (!el) return;
+		let m = last.get(el);
+		if (!m) last.set(el, (m = new Map()));
+		if (m.get(name) === value) return;
+		m.set(name, value);
+		if (name === 'text') el.textContent = value;
+		else if (name.startsWith('style.')) (el as HTMLElement | SVGElement).style.setProperty(name.slice(6), value);
+		else el.setAttribute(name, value);
+	};
+}
 
 export function init(): void {
-	const canvas = document.getElementById('tx-canvas') as HTMLCanvasElement | null;
 	const sim = document.getElementById('tx-sim');
 	const sticky = document.getElementById('tx-sticky');
-	if (!canvas || !sim || !sticky) return;
-
-	let monto = 0.005;
-	let fee = 12;
-
-	const ctx = canvas.getContext('2d');
-	if (!ctx) return;
-	const dpr = Math.min(window.devicePixelRatio || 1, 2);
-
-	const fit = () => {
-		const r = canvas.getBoundingClientRect();
-		canvas.width = r.width * dpr;
-		canvas.height = r.height * dpr;
-	};
-	fit();
-	const ro = new ResizeObserver(fit);
-	ro.observe(canvas);
+	const svg = sticky?.querySelector<SVGSVGElement>('[data-diorama] svg');
+	if (!sim || !sticky || !svg) return;
 
 	const overlays = [...sticky.querySelectorAll<HTMLElement>('[data-stage]')];
 	const navBtns = [...sticky.querySelectorAll<HTMLButtonElement>('[data-nav]')];
@@ -43,98 +91,452 @@ export function init(): void {
 	const prog = sticky.querySelector<HTMLElement>('[data-prog]');
 	const hud = sticky.querySelector<HTMLElement>('[data-hud]');
 	const statusEl = sticky.querySelector<HTMLElement>('[data-status]');
+	const captionWrap = sticky.querySelector<HTMLElement>('.tx-caption-wrap');
 	const ticks = [...sticky.querySelectorAll<HTMLElement>('[data-tick]')];
 	if (!navWrap || !prog || !hud || !statusEl) return;
 
-	const STATUS: [string, string][] = [
-		['FIRMANDO', '#5b8cff'],
-		['EN MEMPOOL', '#5b8cff'],
-		['SELECCIONADA', '#9d7bff'],
-		['MINANDO…', '#f7931a'],
-		['EN BLOQUE', '#f7931a'],
-		['CONFIRMADA', '#3ddc84'],
-	];
+	const set = writer();
+	const q = <T extends Element = SVGGElement>(sel: string) => svg.querySelector<T>(sel);
+	const qa = <T extends Element = SVGGElement>(sel: string) => [...svg.querySelectorAll<T>(sel)];
+	const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
 
-	let seed = 7;
-	const rnd = () => {
-		seed = (seed * 1103515245 + 12345) % 2147483648;
-		return seed / 2147483648;
+	// ---- refs ----
+	const instEl = new Map<string, SVGGElement>();
+	const instHome = new Map<string, number[]>();
+	for (const inst of scene.instances) {
+		const el = q(`[data-ti="${inst.key}"]`);
+		if (el) instEl.set(inst.key, el);
+		instHome.set(inst.key, inst.home);
+	}
+	const shown = new Map<number, string>();
+	const stampEls = qa('[data-stamp]');
+	const slip = q('[data-slip]');
+	const slipSeal = q('[data-slip-seal]');
+	const pressSeal = q(`[data-ti$=":press"] [data-seal]`);
+	const tagNew = q('[data-tag-new]');
+	const tagPrev = q('[data-tag-prev]');
+	const nodeEls = scene.news.nodes.map((_, i) => q(`[data-node="${i}"]`));
+	const nodeHeights = nodeEls.map((el) => el?.querySelector('[data-node-height]'));
+	const newsEls = qa('[data-news]');
+	const wheels = qa('[data-wheel]');
+	const hashText = q<SVGTextElement>('[data-hash]');
+	const reelsEl = q('[data-reels]');
+	const reelEls = qa('[data-reel]');
+	const zerosEl = q<SVGTextElement>('[data-zeros]');
+	const bulbsEl = q('[data-bulbs]');
+	const bulbEls = bulbsEl ? [...bulbsEl.children] : [];
+	const leverEls = qa('[data-lever]');
+	const leverBall = q('[data-lever-ball]');
+	const ramEls = qa('[data-ram]');
+	const lidHang = q('[data-lid-hang]');
+	const lidCrate = q('[data-lid-crate]');
+	const crate = q('[data-crate]');
+	const link = q('[data-link]');
+	const stacks = qa('[data-stack]');
+	const slider = q('[data-slider]');
+	const upChains = qa('[data-up-chain]');
+	const winches = qa('[data-winch]');
+	const confCells = qa('[data-conf-cell]');
+	const levelEls = qa('[data-level]');
+	const redoEl = q<SVGTextElement>('[data-redo]');
+	const lockEl = q('.jny-lock');
+	const shackleEl = q('[data-shackle]');
+	const confs = q<SVGTextElement>('[data-confs]');
+	const amountEls = qa<SVGTextElement>('[data-amount]');
+	const amountBtcEls = qa<SVGTextElement>('[data-amount-btc]');
+
+	// 02 pool
+	const pool = scene.pool;
+	const surfEl = new Map(pool.surf.map((o) => [o.id, q(`[data-surf="${o.id}"]`)]));
+	const waterlineEl = new Map(pool.surf.map((o) => [o.id, q(`[data-waterline="${o.id}"]`)]));
+	const liftEl = q('[data-lift]');
+	const boardEl = q('[data-board]');
+	const wavesEl = q('[data-waves]');
+	const splashEl = q('[data-splash]');
+	const pointerEl = q('[data-depth-pointer]');
+	const depthEls = qa('[data-depth]');
+	const NS = 'http://www.w3.org/2000/svg';
+	const rippleEls = [0, 1, 2].map(() => document.createElementNS(NS, 'path'));
+	rippleEls.forEach((el) => el.setAttribute('class', 'jny-ripple'));
+	const dropEls = Array.from({ length: 10 }, () => document.createElementNS(NS, 'circle'));
+	dropEls.forEach((el) => el.setAttribute('class', 'jny-drop'));
+	splashEl?.append(...rippleEls, ...dropEls);
+
+	// 03 crane
+	const crane = scene.crane;
+	const jibEl = q('[data-jib]');
+	const trolleyEl = q('[data-trolley]');
+	const hookA = q('[data-hook="a"]');
+	const hookB = q('[data-hook="b"]');
+	const hookAir = q('[data-hook-air]');
+	const hookAbove = q('[data-hook-above]');
+	const hookCut = q<SVGRectElement>('[data-hook-cut]');
+	const boardFee = q<SVGTextElement>('[data-board-fee]');
+	const boardCount = q<SVGTextElement>('[data-board-count]');
+	const cellEls = qa('[data-cell]');
+
+	// ---- choices from the hero ----
+	let monto = 0.005;
+	let fee = 12;
+	const applyChoices = () => {
+		const a = monto.toFixed(3);
+		amountEls.forEach((el) => (el.textContent = a));
+		amountBtcEls.forEach((el) => (el.textContent = `${a} BTC`));
+		depthEls.forEach((el) => el.classList.toggle('on', Number((el as SVGElement).dataset.depth) === fee));
+		wake();
 	};
 
-	const nodes: Node[] = Array.from({ length: 14 }, () => ({
-		x: 0.12 + 0.76 * rnd(),
-		y: 0.24 + 0.56 * rnd(),
-		ph: rnd() * 6.28,
-	}));
-	const edges: [number, number][] = [];
-	nodes.forEach((n, i) => {
-		const ds = nodes
-			.map((m, j) => ({ j, d: (n.x - m.x) ** 2 + (n.y - m.y) ** 2 }))
-			.filter((e) => e.j !== i)
-			.sort((a, b) => a.d - b.d);
-		for (let k = 0; k < 2; k++) {
-			const j = ds[k].j;
-			if (!edges.some((e) => (e[0] === i && e[1] === j) || (e[0] === j && e[1] === i))) edges.push([i, j]);
-		}
-	});
-	const byX = nodes.map((_, i) => i).sort((a, b) => nodes[a].x - nodes[b].x);
-	const cloud: Cloud[] = Array.from({ length: 22 }, () => ({
-		ang: rnd() * 6.28,
-		rad: 0.5 + rnd() * 0.5,
-		sp: 0.3 + rnd() * 0.7,
-		sz: 3 + rnd() * 4,
-		fee: rnd(),
-	}));
-
-	const ORANGE = '#f7931a';
-	const GREEN = '#3ddc84';
-	const VIOLET = '#9d7bff';
-	const GRAY = '#8b8f9c';
-	const clamp = (x: number, a: number, b: number) => Math.max(a, Math.min(b, x));
-	const sm = (a: number, b: number, x: number) => {
-		const tt = clamp((x - a) / (b - a), 0, 1);
-		return tt * tt * (3 - 2 * tt);
-	};
-	const lerp = (a: number, b: number, tt: number) => a + (b - a) * tt;
-	const io = (s: number, a: number, b: number, c: number, d: number) => sm(a, b, s) * (1 - sm(c, d, s));
-	const mono = (px: number, w?: number) => `${w || 400} ${px}px 'JetBrains Mono',monospace`;
-	let lastNav = -1;
-	const hex = '0123456789abcdef';
-	const rhex = (n: number, t: number, salt: number) => {
-		let out = '';
-		let sd = salt + Math.floor(t * 14);
-		for (let i = 0; i < n; i++) {
-			sd = (sd * 16807) % 2147483647;
-			out += hex[sd & 15];
-		}
-		return out;
+	// ---- layout: the part of the stage not covered by the nav, side nav and caption ----
+	let W = 0;
+	let H = 0;
+	let MOB = false;
+	let safe = { x: 0, y: 0, w: 1, h: 1 };
+	const measure = () => {
+		const r = sticky.getBoundingClientRect();
+		W = r.width;
+		H = r.height;
+		// portrait tablets (<900px) also use the phone framing, as the canvas version did
+		MOB = W < 700 || (W < 900 && H > W);
+		const top = MOB ? 74 : 78;
+		const cap = captionWrap?.getBoundingClientRect();
+		const capTop = cap && cap.height ? cap.top - r.top : H - 180;
+		const bottom = Math.max(top + 120, capTop - 10);
+		const nav = !MOB && getComputedStyle(navWrap).display !== 'none' ? navWrap.getBoundingClientRect() : null;
+		const left = nav && nav.width ? nav.right - r.left + 28 : 16;
+		safe = { x: left, y: top, w: Math.max(120, W - 24 - left), h: bottom - top };
+		wake();
 	};
 
-	const np = (n: Node | Pt, W: number, H: number): Pt => ({ x: n.x * W, y: n.y * H });
-
+	// ---- motion state ----
 	let sSmoothed = 0;
+	let lastNav = -1;
+	let confsBefore = 0;
+	let lastT = 0;
 	let raf = 0;
-	const VELOCITY = 1;
+	let visible = false;
 
-	const draw = (tms: number) => {
-		const t = (tms / 1000) * VELOCITY;
-		const W = canvas.width / dpr;
-		const H = canvas.height / dpr;
-		// portrait tablets (<900px) also need the stacked layout: the side-by-side one clips its labels there
-		const MOB = W < 700 || (W < 900 && H > W);
+	const progress = () => {
 		const range = sim.clientHeight - window.innerHeight;
-		const P = clamp((window.scrollY - sim.offsetTop) / range, 0, 1);
-		const sTarget = P * 6;
-		sSmoothed += (sTarget - sSmoothed) * 0.12;
-		const s = sSmoothed;
-		ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-		ctx.clearRect(0, 0, W, H);
+		return clamp((window.scrollY - sim.offsetTop) / range, 0, 1);
+	};
 
-		// DOM sync
+	// one token: where it is (container + world position) at stage s
+	const place = <T extends Waypoint>(w: T[], s: number): T => {
+		if (s <= w[0].s) return w[0];
+		for (let j = 0; j < w.length - 1; j++) {
+			const a = w[j];
+			const b = w[j + 1];
+			if (s < b.s) {
+				const u = sm(a.s, b.s, s);
+				return { ...b, p: [lerp(a.p[0], b.p[0], u), lerp(a.p[1], b.p[1], u), lerp(a.p[2], b.p[2], u)] };
+			}
+		}
+		return w[w.length - 1];
+	};
+
+	const rateIndex = () => Math.max(0, scene.rates.indexOf(fee));
+
+	let bobTime = 0;
+	let mineZ = 0;
+	let wasUnder = false;
+	const drawTokens = (s: number, calm: boolean) => {
+		const ri = rateIndex();
+		const gripAt = new Map(crane.shifts[ri].trips.map((trip) => [trip.id, trip.grip]));
+		for (const t of scene.tiles) {
+			const { c, p } = place(t.journeys[ri] as Waypoint[], s);
+			const key = `${t.id}:${c}${t.mine && c === 'crate' ? fee : ''}`;
+			const prev = shown.get(t.id);
+			if (prev !== key) {
+				if (prev) set(instEl.get(prev), 'style.display', 'none');
+				set(instEl.get(key), 'style.display', 'inline');
+				shown.set(t.id, key);
+			}
+			const home = instHome.get(key) ?? [0, 0, 0];
+			const floating = c === 'hop';
+			// a slow bob, each token on its own beat; it fades in so the dive and the exit stay exact
+			const settled = t.mine ? sm(pool.dive.deep, pool.dive.rest, s) : 1;
+			// and it dies out just before the crane takes hold
+			const grip = gripAt.get(t.id) ?? 9;
+			const loose = 1 - sm(grip - 0.02, grip - 0.004, s);
+			const bob = floating && !calm ? 0.45 * settled * loose * Math.sin(bobTime * 1.5 + t.id * 1.7) : 0;
+			const z = p[2] + bob;
+			const [dx, dy] = screenOf(p[0] - home[0], p[1] - home[1], z - home[2]);
+			const move = `translate(${f2(dx)} ${f2(dy)})`;
+			set(instEl.get(key), 'transform', move);
+			const surf = surfEl.get(t.id);
+			if (surf) {
+				const out = floating && z + pool.tile.h > pool.water;
+				set(surf, 'style.display', out ? 'inline' : 'none');
+				set(surf, 'transform', move);
+				set(waterlineEl.get(t.id), 'style.display', out && z < pool.water ? 'inline' : 'none');
+			}
+			if (t.mine) mineZ = z;
+		}
+	};
+
+	const translateZ = (el: Element | null | undefined, dz: number) => {
+		const [x, y] = screenOf(0, 0, dz);
+		set(el, 'transform', `translate(${f2(x)} ${f2(y)})`);
+	};
+
+	/** The pool's moving parts: lift, springboard, waves, splash and the depth pointer. */
+	const drawPool = (s: number) => {
+		const d = pool.dive;
+		translateZ(liftEl, (pool.boardTop - pool.trackZ) * sm(d.lift0, d.lift1, s));
+
+		// the plank bends under the token, then rings out once it has jumped
+		const load = sm(d.lift1, d.tip, s) * (1 - sm(d.tip, d.tip + 0.02, s));
+		const after = clamp((s - d.tip - 0.02) / 0.22, 0, 1);
+		const bend = 0.06 * load - (after > 0 && after < 1 ? 0.05 * Math.sin(after * 22) * (1 - after) ** 2 : 0);
+		set(boardEl, 'transform', `matrix(1 ${bend.toFixed(4)} 0 1 0 ${f2(-bend * pool.fulcrum)})`);
+
+		// waves run wall to wall across the surface
+		const { x0, x1, y0, y1 } = pool.inner;
+		let waves = '';
+		for (let i = 1; i < 8; i++) {
+			const y = y0 + ((y1 - y0) * i) / 8;
+			for (let j = 0; j <= 28; j++) {
+				const x = lerp(x0, x1, j / 28);
+				const [px, py] = screenOf(x, y + 0.9 * Math.sin(x * 0.21 + i * 2.1 + bobTime * 0.9), pool.water);
+				waves += `${j ? 'L' : 'M'}${f2(px)} ${f2(py)}`;
+			}
+		}
+		set(wavesEl, 'd', waves);
+
+		// splash where the token enters: three rings and a crown of drops, both driven by scroll
+		const hit = d.apex + (d.deep - d.apex) * 0.48;
+		const [mx, my] = pool.spot;
+		rippleEls.forEach((el, i) => {
+			const u = clamp((s - hit - i * 0.035) / 0.24, 0, 1);
+			const r = 5 + 16 * u;
+			let ring = '';
+			// a ring stops at the pool walls
+			for (let j = 0; j <= 40 && u > 0 && u < 1; j++) {
+				const a = (j / 40) * Math.PI * 2;
+				const [px, py] = screenOf(clamp(mx + r * Math.cos(a), x0, x1), clamp(my + r * Math.sin(a), y0, y1), pool.water);
+				ring += `${j ? 'L' : 'M'}${f2(px)} ${f2(py)}`;
+			}
+			set(el, 'd', ring);
+			set(el, 'style.opacity', f2((1 - u) * sm(0, 0.1, u)));
+		});
+		const u = clamp((s - hit) / 0.13, 0, 1);
+		dropEls.forEach((el, i) => {
+			const a = (i / dropEls.length) * Math.PI * 2 + 0.3;
+			const r = 6 + (5 + (i % 3) * 2) * u;
+			const [px, py] = screenOf(mx + r * Math.cos(a), my + r * Math.sin(a), pool.water + (26 + (i % 4) * 8) * u * (1 - u));
+			set(el, 'cx', f2(px));
+			set(el, 'cy', f2(py));
+			set(el, 'r', f2(0.45 + (i % 3) * 0.18));
+			set(el, 'style.display', u > 0 && u < 1 ? 'inline' : 'none');
+		});
+
+		translateZ(pointerEl, Math.min(mineZ, pool.water) + pool.pointer);
+		set(pointerEl, 'style.opacity', f2(sm(hit, hit + 0.06, s) * (1 - sm(mineGrip(), mineGrip() + 0.02, s))));
+		const under = s > hit;
+		if (under && !wasUnder && s < 2) tick(190, 0.16, 0.05);
+		wasUnder = under;
+	};
+
+	const mineGrip = () => crane.shifts[rateIndex()].trips.find((trip) => trip.mine)?.grip ?? 9;
+	const moveTo = (parent: Element | null | undefined, el: Element | null) => {
+		if (parent && el && el.parentNode !== parent) parent.append(el);
+	};
+	let loadedBefore = 0;
+	/** The miner's crane: jib, trolley, cable and suction head, and the board that says what it takes. */
+	const drawCrane = (s: number) => {
+		const shift = crane.shifts[rateIndex()];
+		const at = place(shift.w as CraneWaypoint[], s);
+		const [x, y, z] = at.p;
+		const [jx, jy] = screenOf(x - crane.home[0], 0, 0);
+		set(jibEl, 'transform', `translate(${f2(jx)} ${f2(jy)})`);
+		const [tx, ty] = screenOf(0, y - crane.home[1], 0);
+		set(trolleyEl, 'transform', `translate(${f2(tx)} ${f2(ty)})`);
+
+		// The head is drawn where it physically is: right after the token it holds (in the water or in
+		// the crate), above the surface behind the front rim, or over everything while it travels.
+		const holder = at.c === 'air' ? null : instEl.get(`${at.id}:${at.c}${at.id === pool.mine && at.c === 'crate' ? fee : ''}`);
+		if (holder && hookA && holder.nextSibling !== hookA) holder.after(hookA);
+		moveTo(at.c === 'hop' ? hookAbove : hookAir, hookB);
+		set(hookA, 'style.display', holder ? 'inline' : 'none');
+		set(hookB, 'style.display', at.c === 'crate' ? 'none' : 'inline');
+		const [hx, hy] = screenOf(x, y, z);
+		const cable = `M0 ${f2(AX.z[1] * 5)}L0 ${f2(AX.z[1] * (crane.jibZ - 3 - z))}`;
+		for (const el of [hookA, hookB]) {
+			set(el, 'transform', `translate(${f2(hx)} ${f2(hy)})`);
+			set(el?.firstElementChild, 'd', cable);
+		}
+		set(hookCut, 'height', f2(2000 + screenOf(x, y, pool.water)[1]));
+
+		// board: the fee rate being taken and the filled places
+		const loaded = shift.trips.filter((trip) => s >= trip.drop).length;
+		const now = shift.trips.find((trip) => s >= trip.from && s < trip.drop);
+		const full = loaded === crane.slots;
+		set(boardFee, 'text', full ? 'BLOQUE LLENO' : now ? `${now.rate} sat/vB${now.mine ? ' · TÚ' : ''}` : loaded ? boardFee?.textContent ?? '' : 'MAYOR COMISIÓN');
+		boardFee?.classList.toggle('mine', !full && !!now?.mine);
+		set(boardCount, 'text', `${loaded} / ${crane.slots}`);
+		cellEls.forEach((el, i) => {
+			el.classList.toggle('on', i < loaded);
+			el.classList.toggle('mine', i < loaded && shift.trips[i].mine);
+		});
+		if (loaded > loadedBefore && s < 3) tick(shift.trips[loaded - 1].mine ? 880 : 420, 0.05, 0.03);
+		loadedBefore = loaded;
+	};
+
+	// 04 proof of work. Three spins: two single tries, then the long run that ends on the winner.
+	const pow = scene.pow;
+	const SPINS = [
+		{ from: 3.14, to: 3.25, turns: 2 },
+		{ from: 3.31, to: 3.41, turns: 2 },
+		{ from: 3.46, to: 3.78, turns: 9 },
+	];
+	const reelDigit = (stop: number, reel: number) => parseInt(pow.stops[stop].h[reel], 16);
+	let spinsDone = 0;
+	const drawSlots = (s: number) => {
+		const done = SPINS.filter((sp) => s >= sp.to).length;
+		const live = SPINS.findIndex((sp) => s >= sp.from && s < sp.to);
+		const won = done === SPINS.length;
+
+		// reels: each one stops a little later than the one on its left
+		reelEls.forEach((el, i) => {
+			let pos = reelDigit(0, i);
+			SPINS.forEach((sp, j) => {
+				const end = lerp(sp.from, sp.to, 0.55 + (0.45 * (i + 1)) / pow.reels);
+				const t = clamp((s - sp.from) / (end - sp.from), 0, 1);
+				const way = sp.turns * 16 + ((reelDigit(j + 1, i) - reelDigit(j, i) + 16) % 16);
+				pos += way * (1 - (1 - t) ** 2);
+			});
+			translateY(el, -(pos % 16) * pow.reelLine);
+		});
+
+		// nonce: 0, 1, 2, then four thousand million tries in one run
+		let nonce = Math.min(done, 2);
+		if (live >= 0) {
+			const u = clamp((s - SPINS[live].from) / (SPINS[live].to - SPINS[live].from), 0, 1);
+			nonce = live < 2 ? live + sm(0, 0.5, u) : u < 0.9 ? 2 * (pow.win / 2) ** (u / 0.9) : pow.win;
+		}
+		if (won) nonce = pow.win;
+		wheels.forEach((el, i) => {
+			const p10 = 10 ** (wheels.length - 1 - i);
+			const digit = Math.floor(nonce / p10) % 10;
+			const roll = Math.max(0, (nonce % p10) - (p10 - 1));
+			translateY(el, -(digit + roll) * scene.odoLine);
+		});
+
+		// full hash and zero count: readable when the reels are still, flashing past while they run
+		const run = live >= 0 ? (s - SPINS[live].from) / (SPINS[live].to - SPINS[live].from) : 0;
+		const hash = live >= 0 ? pow.blur[Math.floor(run * (live === 2 ? 24 : 8)) % 24] : pow.stops[done].h;
+		const zeros = Math.min(pow.zeros, hash.search(/[^0]/));
+		set(hashText, 'text', hash.slice(0, 24) + '…');
+		set(zerosEl, 'text', `${zeros} / ${pow.zeros}`);
+		for (const el of [hashText, zerosEl, reelsEl, bulbsEl]) el?.classList.toggle('won', won);
+		const step = live >= 0 ? Math.floor(run * (live === 2 ? 36 : 9)) : done;
+		bulbEls.forEach((el, i) => el.classList.toggle('on', won || (i + step) % 3 === 0));
+
+		// lever: down at the start of each spin, back up on its own
+		const pull = SPINS.reduce((m, sp) => Math.max(m, sm(sp.from - 0.04, sp.from + 0.005, s) * (1 - sm(sp.from + 0.02, sp.from + 0.09, s))), 0);
+		const a = lerp(0.12, 1.75, pull);
+		const L = pow.lever;
+		const x = L.x + L.out - 1;
+		const tip = [x, L.y + L.arm * Math.sin(a), L.z + L.arm * Math.cos(a)];
+		const [ax, ay] = screenOf(x, L.y, L.z);
+		const [bx, by] = screenOf(tip[0], tip[1], tip[2]);
+		leverEls.forEach((el) => set(el, 'd', `M${f2(ax)} ${f2(ay)}L${f2(bx)} ${f2(by)}`));
+		set(leverBall, 'transform', `translate(${f2(bx)} ${f2(by)})`);
+
+		if (done > spinsDone && s < 4) won ? chime() : tick(240, 0.12, 0.04);
+		spinsDone = done;
+	};
+
+	// 05 block: tags that match, the chain that drops between them, and the news reaching every node
+	const LINK_AT = 4.42;
+	// each block takes STACK_FOR to come down; the winch is gone before the next one shows
+	const STACK_AT = (i: number) => 5.1 + i * 0.15;
+	const STACK_FOR = 0.105;
+	/** Confirmations at stage s: our own block is the first one. */
+	const confirmationsAt = (s: number) => (s < LINK_AT + 0.06 ? 0 : 1 + stacks.filter((_, i) => s >= STACK_AT(i) + STACK_FOR).length);
+	let heardBefore = 0;
+	const drawChain = (s: number) => {
+		// the tag slides down the crate's front as it leaves the machine
+		const tag = sm(4.06, 4.14, s);
+		set(tagNew, 'style.display', tag > 0 ? 'inline' : 'none');
+		set(tagNew, 'style.opacity', f2(tag));
+		translateZ(tagNew, 10 * (1 - tag));
+
+		const drop = sm(LINK_AT - 0.04, LINK_AT + 0.06, s);
+		set(link, 'style.display', drop > 0 ? 'inline' : 'none');
+		set(link, 'style.opacity', f2(Math.min(1, drop * 3)));
+		translateZ(link, scene.linkDrop * (1 - drop));
+		const linked = drop >= 1;
+		for (const el of [tagNew, tagPrev, link]) el?.classList.toggle('linked', linked);
+
+		// three rings run over the bench; a node takes the block when the first one gets to it
+		const { from, reach, nodes, height } = scene.news;
+		const front = reach * clamp((s - LINK_AT - 0.07) / 0.28, 0, 1.25);
+		newsEls.forEach((el, i) => {
+			const r = front - i * 13;
+			const on = r > 2 && r < reach * 1.2;
+			let d = '';
+			for (let j = 0; on && j <= 64; j++) {
+				const a = (j / 64) * Math.PI * 2;
+				const [px, py] = screenOf(from[0] + r * Math.cos(a), from[1] + r * Math.sin(a), 0);
+				d += `${j ? 'L' : 'M'}${f2(px)} ${f2(py)}`;
+			}
+			set(el, 'd', d);
+			set(el, 'style.opacity', on ? f2((0.8 - i * 0.22) * (1 - sm(reach * 0.8, reach * 1.2, r))) : '0');
+		});
+		// in the next stage they follow every block that lands on top
+		const tip = height + Math.max(0, confirmationsAt(s) - 1);
+		const heard = nodes.filter((r) => front >= r).length;
+		nodeEls.forEach((el, i) => {
+			const on = front >= nodes[i];
+			el?.classList.toggle('on', on);
+			set(nodeHeights[i], 'text', String(on ? tip : height - 1));
+		});
+		if (heard > heardBefore && s < 5) tick(520 + heard * 40, 0.05, 0.025);
+		heardBefore = heard;
+	};
+
+	const camera = (s: number) => {
+		let cs = 0;
+		for (let i = 1; i < 6; i++) cs += sm(i - 0.14, i + 0.16, s);
+		const i0 = Math.min(4, Math.floor(cs));
+		const u = cs - i0;
+		const pick = (i: number) => (MOB ? scene.stations[i].tall : scene.stations[i].wide) as Box;
+		const a = pick(i0);
+		const b = pick(Math.min(5, i0 + 1));
+		const bx = lerp(a[0] + a[2] / 2, b[0] + b[2] / 2, u);
+		const by = lerp(a[1] + a[3] / 2, b[1] + b[3] / 2, u);
+		const bw = lerp(a[2], b[2], u);
+		const bh = lerp(a[3], b[3], u);
+		const k = Math.min(safe.w / bw, safe.h / bh);
+		const vx = bx - (safe.x + safe.w / 2) / k;
+		const vy = by - (safe.y + safe.h / 2) / k;
+		set(svg, 'viewBox', `${f2(vx)} ${f2(vy)} ${f2(W / k)} ${f2(H / k)}`);
+	};
+
+	const frame = (tms: number) => {
+		raf = 0;
+		const dt = lastT ? Math.min(1 / 30, (tms - lastT) / 1000) : 1 / 60;
+		lastT = tms;
+		const still = reduced.matches;
+		const P = progress();
+		const target = stageOf(P);
+		sSmoothed = still ? target : sSmoothed + (target - sSmoothed) * (1 - Math.exp(-dt / 0.12));
+		if (Math.abs(target - sSmoothed) < 1e-4) sSmoothed = target;
+		const s = sSmoothed;
+
+		// ---- page chrome (same behaviour as before) ----
 		prog.style.width = (P * 100).toFixed(2) + '%';
-		navWrap.style.opacity = P > 0.005 && !MOB ? '1' : '0';
-		hud.style.opacity = P > 0.005 ? '1' : '0';
+		set(navWrap, 'style.opacity', P > 0.005 && !MOB ? '1' : '0');
+		set(hud, 'style.opacity', P > 0.005 ? '1' : '0');
 		const cur = clamp(Math.floor(s), 0, 5);
+		// the token is only selected once the crane has hold of it
+		let st = STATUS[cur === 2 && s < mineGrip() ? 1 : cur];
+		const deep = confirmationsAt(s);
+		if (cur === 5 && deep < 6) st = [`${deep} ${deep === 1 ? 'CONFIRMACIÓN' : 'CONFIRMACIONES'}`, STATUS[4][1]];
+		set(statusEl, 'text', st[0]);
+		set(statusEl, 'style.color', st[1]);
+		set(statusEl, 'style.border-color', st[1] + '66');
 		if (cur !== lastNav) {
 			navBtns.forEach((b, i) => {
 				b.style.color = i === cur ? ORANGE : '#5b5f6b';
@@ -144,453 +546,106 @@ export function init(): void {
 				tk.style.height = i === cur ? '100%' : '0';
 				tk.style.top = i === cur ? '0' : '50%';
 			});
-			const st = STATUS[cur];
-			statusEl.textContent = st[0];
-			statusEl.style.color = st[1];
-			statusEl.style.borderColor = st[1] + '66';
-			if (lastNav >= 0) {
-				cur === 5 ? chime() : tick(600 + cur * 70, 0.07, 0.035);
-			}
+			if (lastNav >= 0) tick(600 + cur * 70, 0.07, 0.035);
 			lastNav = cur;
 		}
 		overlays.forEach((el, i) => {
 			const o = io(s, i + 0.12, i + 0.32, i + 0.78, i + 0.98);
-			el.style.opacity = (i === 5 ? sm(5.12, 5.32, s) : o).toFixed(3);
-			el.style.transform = `translateY(${(1 - o) * 10}px)`;
+			set(el, 'style.opacity', (i === 5 ? sm(5.12, 5.32, s) : o).toFixed(3));
+			set(el, 'style.transform', `translateY(${((1 - o) * 10).toFixed(1)}px)`);
 		});
 
-		// camera
-		const zoom = 1 + 0.05 * io(s, 3.0, 3.3, 3.9, 4.15);
-		ctx.translate(W / 2, H / 2);
-		ctx.scale(zoom, zoom);
-		ctx.translate(-W / 2, -H / 2);
+		camera(s);
+		// the water only moves while the pool is in view
+		const swimming = !still && s > 0.8 && s < 3.15;
+		if (swimming) bobTime += dt;
+		drawTokens(s, still);
+		drawPool(s);
+		drawCrane(s);
 
-		// anchors
-		const walletC = { x: MOB ? W * 0.5 : W * 0.3, y: MOB ? H * 0.34 : H * 0.42 };
-		const poolC = { x: W * 0.5, y: MOB ? H * 0.4 : H * 0.46 };
-		const blockHome = { x: MOB ? W * 0.5 : W * 0.76, y: MOB ? H * 0.66 : H * 0.48 };
-		const center = { x: W * 0.5, y: H * 0.46 };
-		const NR = MOB ? Math.min(W, H) * 0.42 : Math.min(W, H) * 0.34;
+		// 01 press: the stamp comes down on the slip, the slip slides into the token
+		const press = sm(0.12, 0.3, s) - sm(0.38, 0.52, s);
+		stampEls.forEach((el) => translateZ(el, -scene.stampStroke * press));
+		set(slipSeal, 'style.opacity', sm(0.28, 0.31, s).toFixed(2));
+		const [sx, sy] = screenOf(0, scene.slipRun * sm(0.54, 0.7, s), 0);
+		set(slip, 'transform', `translate(${f2(sx)} ${f2(sy)})`);
+		set(pressSeal, 'style.opacity', sm(0.66, 0.72, s).toFixed(2));
 
-		// ---- network ----
-		const aNet = io(s, 1.0, 1.3, 3.0, 3.35) + io(s, 4.02, 4.25, 4.62, 4.85);
-		if (aNet > 0.01) {
-			ctx.lineWidth = 1;
-			for (const [i, j] of edges) {
-				const A = np(nodes[i], W, H);
-				const B = np(nodes[j], W, H);
-				ctx.strokeStyle = `rgba(139,143,156,${0.16 * aNet})`;
-				ctx.beginPath();
-				ctx.moveTo(A.x, A.y);
-				ctx.lineTo(B.x, B.y);
-				ctx.stroke();
-				const ft = (t * 0.25 + nodes[i].ph) % 1;
-				const fx = lerp(A.x, B.x, ft);
-				const fy = lerp(A.y, B.y, ft);
-				ctx.fillStyle = `rgba(91,140,255,${0.5 * aNet})`;
-				ctx.fillRect(fx - 1.2, fy - 1.2, 2.4, 2.4);
-			}
-			for (const n of nodes) {
-				const p = np(n, W, H);
-				const pu = 0.6 + 0.4 * Math.sin(t * 1.6 + n.ph);
-				ctx.fillStyle = `rgba(242,241,237,${0.75 * aNet * pu})`;
-				ctx.beginPath();
-				ctx.arc(p.x, p.y, 2.6, 0, 6.29);
-				ctx.fill();
-				ctx.strokeStyle = `rgba(139,143,156,${0.3 * aNet * pu})`;
-				ctx.beginPath();
-				ctx.arc(p.x, p.y, 6 + 2 * pu, 0, 6.29);
-				ctx.stroke();
-			}
-		}
+		drawSlots(s);
+		// the ram lowers the lid when the winning hash shows, lets go and lifts again
+		const ram = -scene.lidLift * sm(3.8, 3.92, s) + scene.lidLift * sm(3.95, 4.04, s);
+		ramEls.forEach((el) => translateZ(el, ram));
+		translateZ(lidHang, -scene.lidLift * sm(3.8, 3.92, s));
+		set(lidHang, 'style.display', s < 3.92 ? 'inline' : 'none');
+		set(lidCrate, 'style.display', s >= 3.92 ? 'inline' : 'none');
 
-		// ---- wallet card (stage 1) ----
-		const aW = io(s, -1, -0.5, 0.95, 1.25);
-		if (aW > 0.01) {
-			const cw = MOB ? 260 : 300;
-			const ch = 190;
-			const x = walletC.x - cw / 2;
-			const y = walletC.y - ch / 2;
-			ctx.globalAlpha = aW;
-			ctx.fillStyle = '#14161b';
-			ctx.strokeStyle = 'rgba(242,241,237,.16)';
-			ctx.lineWidth = 1;
-			ctx.beginPath();
-			ctx.roundRect(x, y, cw, ch, 4);
-			ctx.fill();
-			ctx.stroke();
-			ctx.fillStyle = GRAY;
-			ctx.font = mono(10);
-			ctx.textAlign = 'left';
-			ctx.fillText('WALLET', x + 20, y + 26);
-			ctx.fillText('FROM', x + 20, y + 52);
-			ctx.fillText('TO', x + 20, y + 92);
-			ctx.fillText('AMOUNT', x + 20, y + 132);
-			ctx.fillStyle = '#f2f1ed';
-			ctx.font = mono(13);
-			ctx.fillText('1A1zP1…5QGefi2', x + 20, y + 70);
-			ctx.fillText('bc1qxy…w0en3', x + 20, y + 110);
-			ctx.fillStyle = ORANGE;
-			ctx.font = mono(15, 700);
-			ctx.fillText(monto.toFixed(3) + ' BTC', x + 20, y + 152);
-			const su = sm(0.12, 0.5, s);
-			if (su > 0) {
-				ctx.strokeStyle = ORANGE;
-				ctx.lineWidth = 1.8;
-				ctx.lineCap = 'round';
-				ctx.beginPath();
-				const sx = x + cw - 108;
-				const sy = y + ch - 56;
-				const n = Math.floor(su * 40);
-				for (let i = 0; i <= n; i++) {
-					const u = i / 40;
-					const px = sx + u * 84;
-					const py = sy + Math.sin(u * 14) * 7 * Math.sin(u * 3.14);
-					i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
-				}
-				ctx.shadowColor = 'rgba(247,147,26,.8)';
-				ctx.shadowBlur = 8;
-				ctx.stroke();
-				ctx.shadowBlur = 0;
-				ctx.fillStyle = GRAY;
-				ctx.font = mono(9);
-				ctx.fillText('SIGNATURE', sx + 16, sy + 22);
-			}
-			if (s > 0.52) {
-				ctx.fillStyle = GREEN;
-				ctx.font = mono(10, 700);
-				ctx.fillText('✓ SIGNED', x + cw - 92, y + 26);
-			}
-			ctx.globalAlpha = 1;
-		}
+		// 05 block: the crate rolls down the chain rail and the link drops onto its pin
+		// (first haul: from the crane to the rig, once it is full)
+		const [cx, cy] = screenOf(scene.crateHaul * sm(2.89, 3.08, s) + scene.crateRun * sm(4.1, LINK_AT - 0.05, s), 0, 0);
+		set(crate, 'transform', `translate(${f2(cx)} ${f2(cy)})`);
+		drawChain(s);
 
-		// ---- mempool cloud ----
-		const aPool = io(s, 1.12, 1.42, 2.95, 3.3);
-		if (aPool > 0.01) {
-			ctx.textAlign = 'center';
-			ctx.fillStyle = `rgba(139,143,156,${aPool})`;
-			ctx.font = mono(11, 700);
-			ctx.fillText('M E M P O O L', poolC.x, poolC.y - NR * 0.62);
-			ctx.strokeStyle = `rgba(91,140,255,${0.22 * aPool})`;
-			ctx.setLineDash([3, 6]);
-			ctx.beginPath();
-			ctx.arc(poolC.x, poolC.y, NR * 0.5, 0, 6.29);
-			ctx.stroke();
-			ctx.setLineDash([]);
-			cloud.forEach((c, i) => {
-				const sel = i < 3;
-				const selU = sel ? sm(2.18 + i * 0.1, 2.5 + i * 0.1, s) : 0;
-				const ang = c.ang + s * 1.6 + Math.sin(t + i) * 0.06;
-				const ox = poolC.x + Math.cos(ang) * NR * 0.44 * c.rad;
-				const oy = poolC.y + Math.sin(ang) * NR * 0.4 * c.rad;
-				let x = ox;
-				let y = oy;
-				if (sel) {
-					const slot = { x: blockHome.x - 40, y: blockHome.y - 52 + i * 30 };
-					x = lerp(ox, slot.x, selU);
-					y = lerp(oy, slot.y, selU);
-				}
-				const a = aPool * (sel ? 1 : s > 2.2 ? 0.45 : 0.9);
-				ctx.fillStyle = `rgba(139,143,156,${a * 0.85})`;
-				ctx.fillRect(x - c.sz / 2, y - c.sz / 2, c.sz, c.sz);
-				if (sel && s > 2.1) {
-					ctx.fillStyle = `rgba(157,123,255,${a})`;
-					ctx.fillRect(x + c.sz / 2 + 4, y - 1.5, 14 * (0.4 + 0.6 * c.fee), 3);
-				}
-			});
-			if (!MOB) {
-				const lbl: [string, number][] = [
-					['TX 9c1a…b6e2 · 0.002 BTC', 0],
-					['TX d4e5…f6a7 · 0.001 BTC', 5],
-				];
-				ctx.font = mono(10);
-				ctx.textAlign = 'left';
-				for (const [txt, i] of lbl) {
-					const c = cloud[i];
-					const ang = c.ang + s * 1.6;
-					const x = poolC.x + Math.cos(ang) * NR * 0.44 * c.rad;
-					const y = poolC.y + Math.sin(ang) * NR * 0.4 * c.rad;
-					ctx.fillStyle = `rgba(139,143,156,${aPool * io(s, 1.4, 1.6, 2.1, 2.3)})`;
-					ctx.fillText(txt, x + 10, y + 3);
-				}
-			}
-		}
+		// 06 confirmations: five blocks land on top, the ruler counts the depth
+		let level = 0;
+		stacks.forEach((el, i) => {
+			const a = STACK_AT(i);
+			const t = clamp((s - a) / STACK_FOR, 0, 1);
+			// comes down fast and settles gently
+			const up = scene.stackDrops[i] * (1 - t) ** 2;
+			set(el, 'style.display', t > 0 ? 'inline' : 'none');
+			translateZ(el, up);
+			// the winch lets go and climbs back out of view; the chain closes as it leaves
+			const away = sm(a + STACK_FOR + 0.004, a + 0.148, s);
+			set(winches[i], 'style.display', t > 0 && away < 1 ? 'inline' : 'none');
+			translateZ(winches[i], up + scene.stackDrops[i] * away);
+			const chained = sm(a + STACK_FOR - 0.004, a + STACK_FOR + 0.02, s);
+			set(upChains[i], 'style.display', chained > 0 ? 'inline' : 'none');
+			set(upChains[i], 'style.opacity', f2(chained));
+			level += sm(0.75, 1, t);
+		});
+		const n = confirmationsAt(s);
+		const safe = n >= 6;
+		set(confs, 'text', `${n} / 6`);
+		set(redoEl, 'text', n === 0 ? '—' : n === 1 ? 'REHACER 1 BLOQUE' : `REHACER ${n} BLOQUES`);
+		for (const el of [confs, redoEl, lockEl]) el?.classList.toggle('won', safe);
+		confCells.forEach((el, i) => {
+			el.classList.toggle('mine', i < n && !safe);
+			el.classList.toggle('safe', safe);
+		});
+		levelEls.forEach((el, i) => el.classList.toggle('on', i < n));
+		set(shackleEl, 'transform', `translate(0 ${f2(-3.4 * (1 - sm(5.8, 5.84, s)))})`);
+		if (n > confsBefore && s > 5) safe ? chime() : tick(300 + n * 60, 0.09, 0.04);
+		confsBefore = n;
+		translateZ(slider, level * scene.stackPitch);
 
-		// ---- block ----
-		let bw = MOB ? 150 : 180;
-		let bh = MOB ? 180 : 210;
-		let bx = blockHome.x;
-		let by = blockHome.y;
-		const aBlock = sm(2.02, 2.28, s) * (1 - sm(4.5, 4.72, s));
-		const mv = sm(3.0, 3.35, s);
-		bx = lerp(bx, center.x, mv);
-		by = lerp(by, center.y, mv);
-		const shr = sm(4.02, 4.2, s);
-		if (shr > 0) {
-			bw = lerp(bw, 48, shr);
-			bh = lerp(bh, 48, shr);
-			const path: Pt[] = [center, np(nodes[byX[4]], W, H), np(nodes[byX[9]], W, H), np(nodes[byX[12]], W, H), { x: W * 0.5, y: H * 0.5 }];
-			const pu = sm(4.1, 4.55, s) * (path.length - 1);
-			const i0 = clamp(Math.floor(pu), 0, path.length - 2);
-			bx = lerp(path[i0].x, path[i0 + 1].x, pu - i0);
-			by = lerp(path[i0].y, path[i0 + 1].y, pu - i0);
-			ctx.strokeStyle = `rgba(247,147,26,${0.35 * io(s, 4.1, 4.2, 4.5, 4.65)})`;
-			ctx.lineWidth = 1.5;
-			for (let i = 0; i < Math.min(i0 + 1, path.length - 1); i++) {
-				ctx.beginPath();
-				ctx.moveTo(path[i].x, path[i].y);
-				ctx.lineTo(path[i + 1].x, path[i + 1].y);
-				ctx.stroke();
-			}
-		}
-		const valid = s > 3.86;
-		if (aBlock > 0.01 && s < 4.55) {
-			ctx.globalAlpha = aBlock;
-			ctx.fillStyle = 'rgba(20,22,27,.92)';
-			ctx.strokeStyle = valid ? 'rgba(61,220,132,.7)' : 'rgba(247,147,26,.55)';
-			ctx.lineWidth = 1.5;
-			ctx.beginPath();
-			ctx.roundRect(bx - bw / 2, by - bh / 2, bw, bh, 4);
-			ctx.fill();
-			ctx.stroke();
-			if (shr < 0.5) {
-				ctx.textAlign = 'center';
-				ctx.font = mono(10, 700);
-				ctx.fillStyle = valid ? GREEN : GRAY;
-				ctx.fillText(valid ? 'VALID BLOCK' : 'CANDIDATE BLOCK', bx, by - bh / 2 - 14);
-				if (s < 3.05) {
-					ctx.fillStyle = VIOLET;
-					ctx.font = mono(9);
-					ctx.fillText('MINER', bx, by - bh / 2 - 30);
-				}
-				const rows = ['TX A', 'TX B', 'YOUR TX', 'TX D'];
-				ctx.font = mono(10);
-				ctx.textAlign = 'left';
-				rows.forEach((r, i) => {
-					const ru = sm(2.24 + i * 0.1, 2.56 + i * 0.1, s);
-					if (ru <= 0) return;
-					const ry = by - bh / 2 + 34 + i * 30;
-					ctx.globalAlpha = aBlock * ru * (1 - shr * 2);
-					ctx.fillStyle = r === 'YOUR TX' ? ORANGE : '#c9c8c2';
-					ctx.fillText(r, bx - bw / 2 + 16, ry);
-					ctx.strokeStyle = 'rgba(242,241,237,.1)';
-					ctx.beginPath();
-					ctx.moveTo(bx - bw / 2 + 12, ry + 9);
-					ctx.lineTo(bx + bw / 2 - 12, ry + 9);
-					ctx.stroke();
-				});
-				ctx.globalAlpha = aBlock;
-				if (s > 3.05) {
-					const fu = sm(3.7, 3.92, s);
-					ctx.textAlign = 'center';
-					ctx.font = mono(11);
-					const target = '00000000000000000f…';
-					const txt = fu >= 1 ? target : target.slice(0, Math.floor(fu * target.length)) + rhex(target.length - Math.floor(fu * target.length), t * 3, 3);
-					ctx.fillStyle = valid ? GREEN : 'rgba(242,241,237,.75)';
-					ctx.fillText(txt, bx, by + bh / 2 + 26);
-					ctx.fillStyle = GRAY;
-					ctx.font = mono(9);
-					ctx.fillText('BLOCK HASH', bx, by + bh / 2 + 42);
-				}
-			}
-			ctx.globalAlpha = 1;
-		}
-
-		// PoW compute rings + nonce column
-		const aPow = io(s, 3.05, 3.25, 3.95, 4.15);
-		if (aPow > 0.01) {
-			for (let r = 0; r < 3; r++) {
-				const ru = (t * 0.5 + r / 3) % 1;
-				ctx.strokeStyle = `rgba(247,147,26,${(1 - ru) * 0.3 * aPow})`;
-				ctx.lineWidth = 1;
-				ctx.beginPath();
-				ctx.arc(bx, by, bh * 0.6 + ru * 90, 0, 6.29);
-				ctx.stroke();
-			}
-			const nx = MOB ? W * 0.5 : bx - (MOB ? 0 : 290);
-			const nyTop = MOB ? by - bh / 2 - 150 : by - 70;
-			ctx.textAlign = 'left';
-			ctx.font = mono(12);
-			ctx.fillStyle = `rgba(139,143,156,${aPow})`;
-			ctx.fillText('NONCE', nx, nyTop - 16);
-			const found = s > 3.86;
-			for (let i = 0; i < 5; i++) {
-				const n = (Math.floor(t * (found ? 0 : 60)) * 7919 + i * 104729) % 9999999;
-				const last = i === 4;
-				ctx.fillStyle = last && found ? GREEN : `rgba(242,241,237,${aPow * (0.35 + i * 0.13)})`;
-				ctx.font = mono(12, last && found ? 700 : 400);
-				ctx.fillText(last && found ? '1739284  ✓' : String(n).padStart(7, '0') + '  ✕', nx, nyTop + i * 20);
-			}
-		}
-
-		// valid flash
-		const fl = io(s, 3.82, 3.88, 3.92, 4.05);
-		if (fl > 0.01) {
-			ctx.fillStyle = `rgba(247,147,26,${fl * 0.07})`;
-			ctx.fillRect(0, 0, W, H);
-		}
-
-		// ---- chain (horizontal → vertical) ----
-		const aCh = sm(4.5, 4.72, s);
-		if (aCh > 0.01) {
-			const vt = sm(5.0, 5.35, s);
-			const cx = W * 0.5;
-			const cy = H * 0.46;
-			const bw2 = MOB ? 120 : 150;
-			const bh2 = MOB ? 76 : 92;
-			const gapH = MOB ? 140 : 180;
-			const gapV = MOB ? 100 : 118;
-			const items: ChainItem[] = [
-				{ n: 839, i: -1 },
-				{ n: 840, i: 0, mine: true },
-				{ n: 841, i: 1 },
-				{ n: 842, i: 2 },
-				{ n: 843, i: 3 },
-			];
-			ctx.textAlign = 'center';
-			items.forEach((it) => {
-				const hx = cx + it.i * gapH;
-				const hy = cy;
-				const vx = cx;
-				const vy = cy + (MOB ? 120 : 150) - (it.i + 1) * gapV;
-				let ap = aCh;
-				if (it.n === 839) ap *= 1 - sm(5.0, 5.2, s);
-				if (it.n === 842) ap *= sm(5.35, 5.55, s);
-				if (it.n === 843) ap *= sm(5.62, 5.82, s);
-				if (ap <= 0.01) return;
-				const x = it.n > 841 ? vx : lerp(hx, vx, vt);
-				const y = it.n > 841 ? vy : lerp(hy, vy, vt);
-				ctx.globalAlpha = ap;
-				ctx.fillStyle = it.mine ? 'rgba(247,147,26,.1)' : 'rgba(20,22,27,.92)';
-				ctx.strokeStyle = it.mine ? ORANGE : 'rgba(242,241,237,.2)';
-				ctx.lineWidth = it.mine ? 1.6 : 1;
-				ctx.beginPath();
-				ctx.roundRect(x - bw2 / 2, y - bh2 / 2, bw2, bh2, 4);
-				ctx.fill();
-				ctx.stroke();
-				ctx.fillStyle = it.mine ? ORANGE : '#c9c8c2';
-				ctx.font = mono(12, 700);
-				ctx.fillText('BLOCK ' + it.n, x, y - 8);
-				if (it.mine) {
-					ctx.fillStyle = ORANGE;
-					ctx.font = mono(10, 700);
-					ctx.fillText('YOUR TX ✓', x, y + 14);
-				} else {
-					ctx.fillStyle = 'rgba(139,143,156,.8)';
-					ctx.font = mono(9);
-					ctx.fillText(rhex(8, 0, it.n) + '…', x, y + 14);
-				}
-				if (it.i > -1 && it.n < 844) {
-					const px2 = cx + (it.i - 1) * gapH;
-					const py2 = cy;
-					const vpx = cx;
-					const vpy = cy + (MOB ? 120 : 150) - it.i * gapV;
-					const lx = it.n > 841 ? vpx : lerp(px2, vpx, vt);
-					const ly = it.n > 841 ? vpy : lerp(py2, vpy, vt);
-					ctx.strokeStyle = `rgba(139,143,156,.4)`;
-					ctx.lineWidth = 1;
-					ctx.beginPath();
-					ctx.moveTo(lx + (it.n > 841 || vt > 0.5 ? 0 : (bw2 / 2) * (1 - vt)), ly + (it.n > 841 || vt > 0.5 ? (bh2 / 2) * vt : 0));
-					ctx.lineTo(x - (it.n > 841 || vt > 0.5 ? 0 : (bw2 / 2) * (1 - vt)), y - (it.n > 841 || vt > 0.5 ? (bh2 / 2) * vt : 0));
-					ctx.stroke();
-				}
-				ctx.globalAlpha = 1;
-			});
-			if (s < 5.1) {
-				const a2 = io(s, 4.72, 4.9, 5.0, 5.15);
-				ctx.fillStyle = `rgba(61,220,132,${a2})`;
-				ctx.font = mono(12, 700);
-				ctx.fillText('✓ TRANSACTION INCLUDED', cx, cy + (MOB ? 90 : 110));
-			} else {
-				const conf = s > 5.62 ? 3 : s > 5.35 ? 2 : 1;
-				const hx2 = MOB ? cx : cx + (MOB ? 0 : gapH * 1.35);
-				const hy2 = MOB ? cy + 170 : cy;
-				ctx.textAlign = MOB ? 'center' : 'left';
-				ctx.fillStyle = '#f2f1ed';
-				ctx.font = mono(26, 700);
-				ctx.fillText(conf + (conf === 1 ? ' confirmation' : ' confirmations'), hx2, hy2);
-				ctx.fillStyle = GRAY;
-				ctx.font = mono(10);
-				ctx.fillText('PROFUNDIDAD EN LA CADENA', hx2, hy2 + 20);
-				if (s > 5.85) {
-					ctx.fillStyle = GREEN;
-					ctx.font = mono(13, 700);
-					ctx.fillText('✓ TRANSACTION CONFIRMED', hx2, hy2 + 48);
-				}
-				ctx.textAlign = 'center';
-			}
-		}
-
-		// ---- the user's transaction (always on top, always orange) ----
-		let tp: Pt | null = null;
-		let ta = sm(0.5, 0.62, s);
-		const entry: Pt[] = [walletC, np(nodes[byX[2]], W, H), np(nodes[byX[6]], W, H), poolC];
-		if (s < 0.62) {
-			tp = { x: walletC.x + (MOB ? 0 : 60), y: walletC.y + 55 };
-		} else if (s < 1.05) {
-			const u = sm(0.62, 1.05, s);
-			tp = { x: lerp(walletC.x + (MOB ? 0 : 60), entry[1].x, u), y: lerp(walletC.y + 55, entry[1].y, u) };
-		} else if (s < 1.5) {
-			const u = sm(1.05, 1.5, s) * 2;
-			const i0 = clamp(Math.floor(u + 1), 1, 2);
-			tp = {
-				x: lerp(entry[i0].x, entry[i0 + 1].x, clamp(u - (i0 - 1), 0, 1)),
-				y: lerp(entry[i0].y, entry[i0 + 1].y, clamp(u - (i0 - 1), 0, 1)),
-			};
-		} else if (s < 2.3) {
-			const ang = s * 1.6 + 1.2 + Math.sin(t) * 0.08;
-			tp = { x: poolC.x + Math.cos(ang) * NR * 0.2, y: poolC.y + Math.sin(ang) * NR * 0.18 };
-		} else if (s < 2.66) {
-			const u = sm(2.3, 2.66, s);
-			const ang = 2.3 * 1.6 + 1.2;
-			const from = { x: poolC.x + Math.cos(ang) * NR * 0.2, y: poolC.y + Math.sin(ang) * NR * 0.18 };
-			const slot = { x: blockHome.x - bw / 2 + 20 + 50, y: blockHome.y - bh / 2 + 34 + 2 * 30 - 4 };
-			tp = { x: lerp(from.x, slot.x, u), y: lerp(from.y, slot.y, u) };
-		} else if (s < 4.55) {
-			tp = { x: bx, y: by + (shr > 0 ? 0 : -bh / 2 + 34 + 2 * 30 - 4) };
-			if (shr < 0.3 && s < 4.02) {
-				tp.x = bx - bw / 2 + 70;
-			}
-		} else {
-			const vt = sm(5.0, 5.35, s);
-			const cx = W * 0.5;
-			const cy = H * 0.46;
-			tp = { x: cx, y: lerp(cy, cy + (MOB ? 120 : 150) - (MOB ? 100 : 118), vt) };
-			ta = 1;
-		}
-		if (tp && ta > 0.01) {
-			const pu = 0.75 + 0.25 * Math.sin(t * 3);
-			const gl = ctx.createRadialGradient(tp.x, tp.y, 0, tp.x, tp.y, 16);
-			gl.addColorStop(0, `rgba(255,184,92,${0.9 * ta * pu})`);
-			gl.addColorStop(1, 'rgba(247,147,26,0)');
-			ctx.fillStyle = gl;
-			ctx.beginPath();
-			ctx.arc(tp.x, tp.y, 16, 0, 6.29);
-			ctx.fill();
-			ctx.fillStyle = ORANGE;
-			ctx.beginPath();
-			ctx.arc(tp.x, tp.y, 4.2, 0, 6.29);
-			ctx.fill();
-			ctx.fillStyle = '#ffe2bd';
-			ctx.beginPath();
-			ctx.arc(tp.x, tp.y, 1.6, 0, 6.29);
-			ctx.fill();
-			const la = io(s, 1.5, 1.7, 2.5, 2.7) * ta;
-			if (la > 0.02 && !MOB) {
-				ctx.textAlign = 'left';
-				ctx.font = mono(10, 700);
-				ctx.fillStyle = `rgba(247,147,26,${la})`;
-				ctx.fillText(`TX 4b3f…a2d1 · ${monto.toFixed(3)} BTC ← TU TRANSACCIÓN`, tp.x + 14, tp.y + 3);
-			}
-		}
-
-		raf = requestAnimationFrame(draw);
+		const busy = swimming || Math.abs(target - sSmoothed) > 0;
+		if (busy && visible) raf = requestAnimationFrame(frame);
+		else lastT = 0;
 	};
-	raf = requestAnimationFrame(draw);
+
+	const translateY = (el: Element, dy: number) => set(el, 'transform', `translate(0 ${f2(dy)})`);
+
+	function wake() {
+		if (!raf && visible) raf = requestAnimationFrame(frame);
+	}
+
+	// only work while the journey is on screen
+	new IntersectionObserver(
+		(entries) => {
+			visible = entries[entries.length - 1].isIntersecting;
+			if (visible) wake();
+		},
+		{ rootMargin: '120px 0px' },
+	).observe(sim);
+	window.addEventListener('scroll', wake, { passive: true });
+	// the stage changes size on resize and when the view is hidden and shown again (tabs, BTC/ETH)
+	new ResizeObserver(measure).observe(sticky);
+	reduced.addEventListener?.('change', wake);
+	measure();
 
 	const goStage = (i: number) => {
 		const range = sim.clientHeight - window.innerHeight;
-		window.scrollTo({ top: sim.offsetTop + ((i + 0.45) / 6) * range, behavior: 'smooth' });
+		window.scrollTo({ top: sim.offsetTop + progressOf(i + (i === 1 ? 0.7 : 0.45)) * range, behavior: reduced.matches ? 'auto' : 'smooth' });
 	};
 	navBtns.forEach((b) => {
 		const i = Number(b.dataset.goto);
@@ -599,10 +654,10 @@ export function init(): void {
 	document.getElementById('start-sim-btn')?.addEventListener('click', () => {
 		primeAudio();
 		tick(660, 0.1);
-		window.scrollTo({ top: sim.offsetTop + window.innerHeight * 0.35, behavior: 'smooth' });
+		window.scrollTo({ top: sim.offsetTop + window.innerHeight * 0.35, behavior: reduced.matches ? 'auto' : 'smooth' });
 	});
 	document.getElementById('restart-btn')?.addEventListener('click', () => {
-		window.scrollTo({ top: 0, behavior: 'smooth' });
+		window.scrollTo({ top: 0, behavior: reduced.matches ? 'auto' : 'smooth' });
 	});
 
 	// amount / fee pickers
@@ -614,6 +669,7 @@ export function init(): void {
 			monto = v;
 			document.querySelectorAll('[data-monto]').forEach((b) => b.classList.toggle('active', b === btn));
 			if (heroMonto) heroMonto.textContent = monto.toFixed(3);
+			applyChoices();
 		});
 	});
 	document.querySelectorAll<HTMLButtonElement>('[data-fee]').forEach((btn) => {
@@ -622,8 +678,10 @@ export function init(): void {
 			fee = v;
 			document.querySelectorAll('[data-fee]').forEach((b) => b.classList.toggle('active', b === btn));
 			if (heroFee) heroFee.textContent = fee + ' sat/vB';
+			applyChoices();
 		});
 	});
+	applyChoices();
 
 	// sound toggle
 	const soundBtn = document.getElementById('sound-toggle');
@@ -639,9 +697,4 @@ export function init(): void {
 			}
 		});
 	}
-
-	window.addEventListener('beforeunload', () => {
-		cancelAnimationFrame(raf);
-		ro.disconnect();
-	});
 }

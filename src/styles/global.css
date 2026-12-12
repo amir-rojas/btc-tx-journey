@@ -695,6 +695,8 @@
 		padding: 0 4px;
 		color: #f7931a;
 		font-size: 22px;
+		/* decorative; on phones it is rotated 90° and its box overlaps the rows around it */
+		pointer-events: none;
 	}
 	.tx-col-label {
 		font-family: 'JetBrains Mono', monospace;
@@ -1272,6 +1274,9 @@
 	}
 	.tx-caption-wrap {
 		bottom: 56px;
+	}
+	.tx-caption-box [data-stage] {
+		padding: 10px 18px;
 	}
 	.tx-caption-box p {
 		font-size: 16px;
